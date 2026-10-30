@@ -21,6 +21,9 @@ enum ActionKeys : uint8_t
     KEY_S = 2,
     MBR = 3,
     MBL = 4,
+    KEY_F = 5,
+    KEY_D = 6,
+    KEY_Q = 7,
 };
 enum KeyFlags : uint8_t
 {
@@ -29,10 +32,14 @@ enum KeyFlags : uint8_t
 };
 enum StatusFlags : uint32_t
 {
-    IS_DEAD = 1 << 0, // Bit 0
-    IS_MOVING = 1 << 1, // Bit 1
-    IS_CASTING = 1 << 2, // Bit 2
-    IS_ROOTED = 1 << 3, // Bit 3
+    IS_DEAD = 1 << 0,
+    IS_MOVING = 1 << 1,
+    IS_CASTING = 1 << 2,
+    IS_ROLLING = 1 << 3,
+    IS_HEALING = 1 << 4,
+    IS_Q_CHARGING = 1 << 5, 
+    IS_Q_FLYING = 1 << 6,
+    IS_Q_LANDED = 1 << 7,
 };
 enum in_opcode : uint8_t
 {
@@ -52,20 +59,19 @@ enum out_opcode : uint8_t
 EngineContext vk = {};
 WindowContext win = {};
 GameContext gc = {};
+WebContext web = {};
 GUBO gubo = {};
 Input input = {};
 Camera cam = {};
 Entity player[2] = {};
 BoundingBox world_box = {};
 
-WebContext web = {};
-
-#ifdef __EMSCRIPTEN__
 const char* yellow = "#f39c12";
 const char* red = "#ff4444";
 
 ServerPlayerState player_states[2];
 
+#ifdef __EMSCRIPTEN__
 EM_JS(void, JS_ShowLobbyLink, (const char* code_ptr),
     {
         const code = UTF8ToString(code_ptr);
@@ -97,7 +103,6 @@ EM_JS(void, JS_CloseSocket, (),
             globalThis.pkerSocket.close(1000, "Lobby destroyed.");
             globalThis.pkerSocket = null;
         }
-        window.history.replaceState({}, document.title, window.location.pathname);
     });
 
 EM_JS(void, JS_PresentError, (const char* error_msg, const char* msg_color),
@@ -166,7 +171,7 @@ extern "C"
         WorldStateHeader header;
         std::memcpy(&header, data + offset, sizeof(WorldStateHeader));
         offset += sizeof(WorldStateHeader);
-
+        web.since_last_packet = 0.0f;
         for (int i = 0; i < header.player_count; i++)
         {
             if (offset + sizeof(ServerPlayerState) > len) break;
@@ -175,14 +180,17 @@ extern "C"
             std::memcpy(&player_state, data + offset, sizeof(ServerPlayerState));
             offset += sizeof(ServerPlayerState);
 
+            player[player_state.player_id].pos_prev = player[player_state.player_id].pos_curr;
             player_states[player_state.player_id].x = player_state.x;
             player_states[player_state.player_id].y = player_state.y;
             player_states[player_state.player_id].dx = player_state.dx;
             player_states[player_state.player_id].dy = player_state.dy;
+            player_states[player_state.player_id].qx = player_state.qx;
+            player_states[player_state.player_id].qy = player_state.qy;
+            player_states[player_state.player_id].qz = player_state.qz;
             player_states[player_state.player_id].hp = player_state.hp;
             player_states[player_state.player_id].status_flags = player_state.status_flags;
             // g_client_players[player_state.player_id].last_server_tick = header.server_tick;
-
         }
     }
 
@@ -207,7 +215,7 @@ extern "C"
                 else
                 {
                     console.error("SetCursor: could not find HTML canvas element\n");
-            } }, path, 0, 0);
+            } }, path, 6, 1);
     }
 
     EMSCRIPTEN_KEEPALIVE
@@ -236,13 +244,16 @@ extern "C"
             {
                 if (byte_length >= sizeof(9)) //PingPacket is 9 
                 {
+                    static float target_ping = 15.0f;
+
                     double sent_timestamp;
                     std::memcpy(&sent_timestamp, data + 1, sizeof(double));
 
                     double now = glfwGetTime();
                     double difference = now - sent_timestamp;
-                    web.ping = difference * 1000.0;
-                    printf("web.ping = %.2f\n", web.ping);
+                    web.raw_ping = difference * 1000.0;
+
+                    printf("raw ping    = %.2f\n", web.raw_ping);
                 }
             } break;
             case LOBBY_CODE:
@@ -418,6 +429,7 @@ EM_JS(void, JS_ConnectToServer, (),
 
                 globalThis.pkerSocket.send(packet);
                 console.log("Sent Lobby Code.\n");
+                window.history.replaceState({}, document.title, window.location.pathname);
             }
         }
 
@@ -685,15 +697,15 @@ v2 WorldToScreen(v3 world_pos, mat4 view_proj)
     float ndc_y = clip_y / clip_w;
 
     v2 position_2d;
-    position_2d.x = (ndc_x + 1.0f) * 0.5f * 1920.0f;
-    position_2d.y = (1.0f - ndc_y) * 0.5f * 1080.0f;
+    position_2d.x = (ndc_x + 1.0f) * 0.5f * (float)win.x;
+    position_2d.y = (1.0f - ndc_y) * 0.5f * (float)win.y;
 
     return position_2d;
 }
 void UpdateStatic()
 {
-    ModelMeshes& model2 = vk.model_meshes[2];
-    vk.model_meshes[2].active_instances = 2;
+    ModelMeshes& model2 = vk.model_meshes[1];
+    vk.model_meshes[1].active_instances = 2;
 
     for (uint32_t i = 0; i < model2.submesh_count; ++i)
     {
@@ -774,116 +786,69 @@ void WriteSmallBar(v3 pos, float height)
 
     vk.active_ui = vk.active_ui + 2;
 }
-
-void UpdateGPU()
+void WriteAbilityUI(v2 pos, v2 uv)
 {
-    cam.view = mat4_look_at(cam.pos, cam.look_at, { 0.0f, 0.0f, 1.0f });
-    gubo.projView = mat4_multiply(cam.proj, cam.view);
-    wgpuQueueWriteBuffer(vk.queue, vk.gubo_buffer.buffer, 0, &gubo, sizeof(gubo));
+    uint32_t offset = vk.active_ui;
 
-    vk.instance_data[vk.model_meshes[2].base_instance].matrix = TSR({ player[web.local_id].position.x, player[web.local_id].position.y, 0.2f }, 1.0f, player[web.local_id].angle);
-    vk.instance_data[vk.model_meshes[2].base_instance].id = 3;
-    vk.instance_data[vk.model_meshes[2].base_instance].skinned = 1;
-    vk.instance_data[vk.model_meshes[2].base_instance].bone_offset = 0;
-    vk.instance_data[vk.model_meshes[2].base_instance].color = { 0.0f, 0.0f, 0.0f , 1.0f };
+    vk.instance_data_ui[offset].uv = { uv };
+    vk.instance_data_ui[offset].size = { 52.0f, 52.0f };
+    vk.instance_data_ui[offset].pos = { pos };
 
-    vk.instance_data[vk.model_meshes[2].base_instance + 1].matrix = TSR({ player[web.enemy_id].position.x, player[web.enemy_id].position.y, 0.2f }, 1.0f, player[web.enemy_id].angle);
-    vk.instance_data[vk.model_meshes[2].base_instance + 1].id = 5;
-    vk.instance_data[vk.model_meshes[2].base_instance + 1].skinned = 1;
-    vk.instance_data[vk.model_meshes[2].base_instance + 1].bone_offset = 33;
-    vk.instance_data[vk.model_meshes[2].base_instance + 1].color = { 0.0f, 0.0f, 0.0f , 1.0f };
-
-    size_t start_index = vk.model_meshes[2].base_instance;
-    uint64_t gpu_byte_offset = start_index * sizeof(InstanceData);
-    size_t instance_upload_size = sizeof(InstanceData) * 2;
-    const void* cpu_data_pointer = &vk.instance_data[start_index];
-    wgpuQueueWriteBuffer(vk.queue, vk.instance_buffer.buffer, gpu_byte_offset, cpu_data_pointer, instance_upload_size);
-
-    #ifdef __EMSCRIPTEN__
-    player[web.local_id].hp = player_states[web.local_id].hp;
-    if (player_states[web.local_id].hp == 0.0f)
-    {
-        player[web.local_id].hp = 100.0f;
-    }
-
-    player[web.enemy_id].hp = player_states[web.enemy_id].hp;
-    if (player_states[web.enemy_id].hp == 0.0f)
-    {
-        player[web.enemy_id].hp = 100.0f;
-    }
-    #endif
-    vk.active_ui = 0;
-    //WriteSmallBar(minion.position, 1.0f);
-    WriteLargeBarEnemy(player[web.enemy_id].position, 3.7f, player[web.enemy_id].hp);
-    WriteLargeBar(player[web.local_id].position, 3.7f, player[web.local_id].hp);
-
-    size_t ui_upload_size = sizeof(InstanceDataUI) * vk.active_ui;
-    wgpuQueueWriteBuffer(vk.queue, vk.instance_ui_buffer.buffer, 0, vk.instance_data_ui, ui_upload_size);
-
-    float offset = 1.5f;
-    float o_auto = 0.12f;
-
-    player[web.local_id].bb.max = { player[web.local_id].position.x + offset, player[web.local_id].position.y + offset, player[web.local_id].position.z + 2.7f };
-    player[web.local_id].bb.min = { player[web.local_id].position.x - offset, player[web.local_id].position.y - offset, player[web.local_id].position.z };
-
-    player[web.enemy_id].bb.max = { player[web.enemy_id].position.x + offset, player[web.enemy_id].position.y + offset, player[web.enemy_id].position.z + 2.7f };
-    player[web.enemy_id].bb.min = { player[web.enemy_id].position.x - offset, player[web.enemy_id].position.y - offset, player[web.enemy_id].position.z };
-
-    player[web.local_id].autos.bb.min = { player[web.local_id].autos.position.x + o_auto,  player[web.local_id].autos.position.y + o_auto,  player[web.local_id].autos.position.z + 4.2f };
-    player[web.local_id].autos.bb.max = { player[web.local_id].autos.position.x - o_auto,  player[web.local_id].autos.position.y - o_auto,  player[web.local_id].autos.position.z + 4.0f };
-
-    player[web.enemy_id].autos.bb.min = { player[web.enemy_id].autos.position.x + o_auto,  player[web.enemy_id].autos.position.y + o_auto,  player[web.enemy_id].autos.position.z + 4.2f };
-    player[web.enemy_id].autos.bb.max = { player[web.enemy_id].autos.position.x - o_auto,  player[web.enemy_id].autos.position.y - o_auto,  player[web.enemy_id].autos.position.z + 4.0f };
-
-    vk.instance_data_wire[0].max = { player[web.local_id].autos.bb.max.x, player[web.local_id].autos.bb.max.y, player[web.local_id].autos.bb.max.z , 0.0f };
-    vk.instance_data_wire[0].min = { player[web.local_id].autos.bb.min.x, player[web.local_id].autos.bb.min.y, player[web.local_id].autos.bb.min.z , 0.0f };
-    vk.instance_data_wire[0].color = { 1.0f, 0.0f, 0.0f, 1.0f };
-    vk.instance_data_wire[0].id = 0;
-
-    vk.instance_data_wire[1].max = { player[web.enemy_id].autos.bb.max.x, player[web.enemy_id].autos.bb.max.y, player[web.enemy_id].autos.bb.max.z , 0.0f };
-    vk.instance_data_wire[1].min = { player[web.enemy_id].autos.bb.min.x, player[web.enemy_id].autos.bb.min.y, player[web.enemy_id].autos.bb.min.z , 0.0f };
-    vk.instance_data_wire[1].color = { 1.0f, 0.0f, 0.0f, 1.0f };
-    vk.instance_data_wire[1].id = 0;
-
-    vk.instance_data_wire[2].max = { player[web.local_id].bb.max.x, player[web.local_id].bb.max.y, player[web.local_id].bb.max.z };
-    vk.instance_data_wire[2].min = { player[web.local_id].bb.min.x, player[web.local_id].bb.min.y, player[web.local_id].bb.min.z };
-    vk.instance_data_wire[2].color = { 1.0f, 0.0f, 0.0f, 1.0f };
-    vk.instance_data_wire[2].id = 0;
-
-    vk.instance_data_wire[3].max = { player[web.enemy_id].bb.max.x, player[web.enemy_id].bb.max.y, player[web.enemy_id].bb.max.z };
-    vk.instance_data_wire[3].min = { player[web.enemy_id].bb.min.x, player[web.enemy_id].bb.min.y, player[web.enemy_id].bb.min.z };
-    vk.instance_data_wire[3].color = { 1.0f, 0.0f, 0.0f, 1.0f };
-    vk.instance_data_wire[3].id = 0;
-
-    size_t bb_upload_size = sizeof(InstanceDataWire) * 4;
-    wgpuQueueWriteBuffer(vk.queue, vk.instance_wire_buffer.buffer, 0, vk.instance_data_wire, bb_upload_size);
+    vk.active_ui = vk.active_ui + 1;
 }
+
 void UpdateEntityAnimation(Entity* entity, float delta)
 {
+    ModelMeshes* mesh = entity->model_mesh;
+    if (!mesh) return;
+
+    BakedAnimation& baked = mesh->baked_animations[entity->current_anim_id];
+    if (baked.frames.empty()) return;
+
+    double duration = (double)baked.frames.size() / 60.0;
     entity->anim_time += (double)delta * entity->anim_speed;
+
+    if (entity->is_looping && duration > 0.0)
+    {
+        while (entity->anim_time >= duration)
+        {
+            entity->anim_time -= duration;
+        }
+    }
+    else if (entity->anim_time > duration)
+    {
+        entity->anim_time = duration;
+    }
+
     if (entity->blend_weight < 1.0f)
     {
         entity->blend_weight += delta / entity->blend_duration;
-        if (entity->blend_weight > 1.0f) 
+        if (entity->blend_weight > 1.0f)
         {
             entity->blend_weight = 1.0f;
         }
-        entity->prev_anim_time += delta;
-    }
 
-    ufbx_anim* current_anim = entity->model_mesh->animation[entity->current_anim_id];
-
-    if (current_anim)
-    {
-        double duration = current_anim->time_end - current_anim->time_begin;
-
-        if (entity->is_looping && duration > 0.0)
+        if (entity->prev_anim_id < ArrayCount(mesh->animation))
         {
-            entity->anim_time = fmod(entity->anim_time, duration);
-        }
-        else if (entity->anim_time > duration)
-        {
-            entity->anim_time = duration;
+            BakedAnimation& prev_baked = mesh->baked_animations[entity->prev_anim_id];
+            if (!prev_baked.frames.empty())
+            {
+                double prev_duration = (double)prev_baked.frames.size() / 60.0;
+
+                entity->prev_anim_time += (double)delta * entity->anim_speed;
+
+                if (entity->is_looping && prev_duration > 0.0)
+                {
+                    while (entity->prev_anim_time >= prev_duration)
+                    {
+                        entity->prev_anim_time -= prev_duration;
+                    }
+                }
+                else if (entity->prev_anim_time > prev_duration)
+                {
+                    entity->prev_anim_time = prev_duration;
+                }
+            }
         }
     }
 }
@@ -902,6 +867,28 @@ void CheckAnimationEvents(Entity* entity, float delta)
 #endif
         entity->triggered_this_loop = true;
     }
+#ifndef __EMSCRIPTEN__
+    else if(entity->current_anim_id == 2)
+    {
+        static float rolling_counter = 0.0f;
+        rolling_counter += vk.physics_dt;
+        if (rolling_counter > 0.3f)
+        {
+            player_states[web.local_id].status_flags &= ~IS_ROLLING;
+            rolling_counter = 0.0f;
+        }
+    }
+    else if (entity->current_anim_id == 5)
+    {
+        static float spell_counter = 0.0f;
+        spell_counter += vk.physics_dt;
+        if (spell_counter > 1.0f)
+        {
+            player_states[web.local_id].status_flags &= ~IS_Q_LANDED;
+            spell_counter = 0.0f;
+        }
+    }
+#endif
 }
 void SetEntityAnimation(Entity* entity, uint32_t new_anim_id, bool loop)
 {
@@ -917,6 +904,106 @@ void SetEntityAnimation(Entity* entity, uint32_t new_anim_id, bool loop)
         entity->blend_weight = 0.0f;
     }
 }
+void SampleBakedAnimation(ModelMeshes* mesh, int anim_id, double time, bool is_looping, std::vector<mat4>& dest_bones)
+{
+    if (anim_id < 0 || anim_id >= ArrayCount(mesh->animation)) return;
+    const BakedAnimation& baked = mesh->baked_animations[anim_id];
+    if (baked.frames.empty()) return;
+
+    double sample_rate = 60.0;
+    double exact_frame = time * sample_rate;
+    int total_frames = (int)baked.frames.size();
+
+    if (is_looping && total_frames > 0)
+    {
+        exact_frame = fmod(exact_frame, (double)total_frames);
+        if (exact_frame < 0.0) exact_frame += (double)total_frames;
+    }
+
+    int frame_a = (int)floor(exact_frame);
+    int frame_b = frame_a + 1;
+    float t = (float)(exact_frame - frame_a);
+
+    if (is_looping)
+    {
+        frame_a = frame_a % total_frames;
+        frame_b = frame_b % total_frames;
+    }
+    else
+    {
+        if (frame_a >= total_frames)
+        {
+            frame_a = total_frames - 1;
+            frame_b = frame_a;
+            t = 0.0f;
+        }
+        if (frame_b >= total_frames)
+        {
+            frame_b = total_frames - 1;
+        }
+    }
+
+    const auto& mat_a = baked.frames[frame_a].bone_matrices;
+    const auto& mat_b = baked.frames[frame_b].bone_matrices;
+
+    dest_bones.resize(mat_a.size());
+    for (size_t b = 0; b < mat_a.size(); ++b)
+    {
+        mat4 m = {};
+        for (int c = 0; c < 4; ++c)
+        {
+            m.column[c].x = mat_a[b].column[c].x * (1.0f - t) + mat_b[b].column[c].x * t;
+            m.column[c].y = mat_a[b].column[c].y * (1.0f - t) + mat_b[b].column[c].y * t;
+            m.column[c].z = mat_a[b].column[c].z * (1.0f - t) + mat_b[b].column[c].z * t;
+            m.column[c].w = mat_a[b].column[c].w * (1.0f - t) + mat_b[b].column[c].w * t;
+        }
+        dest_bones[b] = m;
+    }
+}
+void CalculateBones(Entity* player)
+{
+    ModelMeshes* mesh = player->model_mesh;
+    if (!mesh->mesh || mesh->mesh->skin_deformers.count == 0) return;
+    ufbx_skin_deformer* skin = mesh->mesh->skin_deformers.data[0];
+
+    player->bones_data.clear();
+
+    if (player->blend_weight >= 1.0f || player->prev_anim_id == player->current_anim_id)
+    {
+        SampleBakedAnimation(mesh, player->current_anim_id, player->anim_time, player->is_looping, player->bones_data);
+    }
+    else
+    {
+        SampleBakedAnimation(mesh, player->prev_anim_id, player->prev_anim_time, player->is_looping, player->prev_bones);
+        SampleBakedAnimation(mesh, player->current_anim_id, player->anim_time, player->is_looping, player->curr_bones);
+
+        float w = player->blend_weight;
+        float inv_w = 1.0f - w;
+
+        player->bones_data.resize(skin->clusters.count);
+        for (size_t b = 0; b < skin->clusters.count; ++b)
+        {
+            mat4 m = {};
+            for (int c = 0; c < 4; ++c)
+            {
+                m.column[c].x = player->prev_bones[b].column[c].x * inv_w + player->curr_bones[b].column[c].x * w;
+                m.column[c].y = player->prev_bones[b].column[c].y * inv_w + player->curr_bones[b].column[c].y * w;
+                m.column[c].z = player->prev_bones[b].column[c].z * inv_w + player->curr_bones[b].column[c].z * w;
+                m.column[c].w = player->prev_bones[b].column[c].w * inv_w + player->curr_bones[b].column[c].w * w;
+            }
+            player->bones_data[b] = m;
+        }
+    }
+}
+void UploadBonesGPU(Entity* player)
+{
+    if (player->bones_data.empty()) return;
+
+    uint64_t gpu_byte_offset = (uint64_t)player->instance_data.bone_offset * sizeof(mat4);
+    uint32_t upload_size = sizeof(mat4) * player->bones_data.size();
+
+    wgpuQueueWriteBuffer(vk.queue, vk.bones_buffer.buffer, gpu_byte_offset, player->bones_data.data(), upload_size);
+}
 
 void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods)
 {   
@@ -924,22 +1011,83 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
     {
         case GLFW_KEY_Q: 
         {
-            cam.pos.z++;
-            cam.look_at.z++;
+            if (action == GLFW_PRESS)
+            {
+                if (player[web.local_id].q_spell.cd > 0.0f) break;
+
+                if (player_states[web.local_id].status_flags & IS_Q_CHARGING)
+                {
+                    input.collision = GetRayCollisionBox(input.ray, world_box);
+                    if (!input.collision.hit) break;
+                    player[web.local_id].moving = false;
+                    player[web.local_id].q_spell.cd = 12.0f;
+                    player[web.local_id].q_spell.dest = input.collision.point;
+                    player[web.local_id].q_spell.dest.z = -1.0f;
+                    player[web.local_id].angle = (atan2f(player[web.local_id].q_spell.dest.y, player[web.local_id].q_spell.dest.x)) + 1.5708;
+                    #ifdef __EMSCRIPTEN__
+                    JS_SendInput(input.collision.point.x, input.collision.point.y, KEY_Q, PRESSED, 2);
+                    #endif   
+                }
+                else
+                {
+                    player[web.local_id].q_spell.size = 0.0f; 
+                    #ifdef __EMSCRIPTEN__
+                    JS_SendInput(0.0f, 0.0f, KEY_Q, PRESSED, 2);
+                    #endif
+                }
+            }
+        } break;
+        case GLFW_KEY_W:
+        {
+
         } break;
         case GLFW_KEY_E:
         {
-            cam.pos.z--;
-            cam.look_at.z--;
+
+        } break;
+        case GLFW_KEY_R:
+        {
+
+        } break;
+        case GLFW_KEY_D:
+        {
+            if (action == GLFW_PRESS)
+            {
+                if (player[web.local_id].heal_cd > 0.0f) break;
+                player[web.local_id].heal_cd = 12.0f;
+
+                #ifdef __EMSCRIPTEN__
+                JS_SendInput(0.0f, 0.0f, KEY_D, PRESSED, 2);
+                #endif       
+            }
+        } break;
+        case GLFW_KEY_F:
+        {
+            if (action == GLFW_PRESS)
+            {
+                if (player[web.local_id].roll_cd > 0.0f) break;
+                if (v2_distance({ player[web.local_id].dest.x, player[web.local_id].dest.y },
+                    { player[web.local_id].pos_curr.x, player[web.local_id].pos_curr.y }) < 0.1f) break;
+                player[web.local_id].roll_cd = 3.0f;
+
+                #ifdef __EMSCRIPTEN__
+                JS_SendInput(player[web.local_id].dest.x, player[web.local_id].dest.y, KEY_F, PRESSED, 2);
+                #else                
+                player_states[web.local_id].status_flags |= IS_ROLLING;
+                player_states[web.local_id].status_flags |= IS_MOVING;
+                player[web.local_id].moving = true;
+                player_states[web.local_id].status_flags &= ~IS_CASTING;
+                #endif  
+            }
         } break;
         case GLFW_KEY_S:
         {
             if (action == GLFW_PRESS)
             {
-                //player[web.local_id].moving = false;
-                //player[web.local_id].destination = player[web.local_id].position;
                 #ifdef __EMSCRIPTEN__
                 JS_SendInput(0.0f, 0.0f, KEY_S, PRESSED, 2);
+                #else                
+                player_states[web.local_id].status_flags &= ~IS_MOVING;
                 #endif  
             }
         } break;
@@ -960,7 +1108,7 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
             {
                 input.spacebar.ended_down = true;
             }
-            if (action == GLFW_RELEASE)
+            else if (action == GLFW_RELEASE)
             {
                 input.spacebar.ended_down = false;
             }
@@ -969,7 +1117,14 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
         {
             if (action == GLFW_PRESS)
             {
-                //input.a.pressed = true;
+                if (input.a.pressed == true)
+                {
+                    input.a.pressed = false;
+                }
+                else
+                {
+                    input.a.pressed = true;
+                }
             }
         } break;
     }
@@ -987,56 +1142,32 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
         {
             if (action == GLFW_PRESS)
             {
+                input.a.pressed = false;
                 input.collision = GetRayCollisionBox(input.ray, player[web.enemy_id].bb);
                 if (input.collision.hit)
                 {
-                    player[web.local_id].destination = input.collision.point;
-                    player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x)) + 1.5708;
-
-                    /*
-                    player[web.local_id].destination = input.collision.point;
-                    player[web.local_id].movement.x = player[web.local_id].destination.x - player[web.local_id].position.x;
-                    player[web.local_id].movement.y = player[web.local_id].destination.y - player[web.local_id].position.y;
-                    player[web.local_id].movement = v3_normalize(player[web.local_id].movement);
-                    player[web.local_id].movement *= player[web.local_id].speed;
-                    player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x)) + 1.5708;
-
-                    if (v2_distance({ player[web.local_id].position.x, player[web.local_id].position.y },
-                        { player[web.enemy_id].position.x, player[web.enemy_id].position.y }) <= 10.0f)
-                    {
-                        player[web.local_id].moving = false;
-                        SetEntityAnimation(&player[web.local_id], 3, true);
-                        player[web.local_id].targeting = false;
-                    }
-                    else
-                    {
-                        player[web.local_id].moving = true;
-                        player[web.local_id].targeting = true;
-                    }
-                    */
+                    player[web.local_id].dest = input.collision.point;
                     #ifdef __EMSCRIPTEN__
-                    JS_SendInput(player[web.local_id].destination.x, player[web.local_id].destination.y, MBR, PRESSED, web.enemy_id);
+                    JS_SendInput(player[web.local_id].dest.x, player[web.local_id].dest.y, MBR, PRESSED, web.enemy_id);
+                    #else       
+                    player_states[web.local_id].status_flags |= IS_CASTING;
+                    player_states[web.local_id].status_flags &= ~IS_MOVING;
                     #endif 
+                    vk.dest_circle = false;
                 }
-                if(!input.collision.hit)
+                else if(!input.collision.hit)
                 {
                     input.collision = GetRayCollisionBox(input.ray, world_box);
                     if (!input.collision.hit) break;
-                    player[web.local_id].destination = input.collision.point;
-                    /*
-                    player[web.local_id].destination = input.collision.point;
-                    player[web.local_id].movement.x = player[web.local_id].destination.x - player[web.local_id].position.x;
-                    player[web.local_id].movement.y = player[web.local_id].destination.y - player[web.local_id].position.y;
-                    player[web.local_id].movement = v3_normalize(player[web.local_id].movement);
-                    player[web.local_id].movement *= player[web.local_id].speed;
-
-                    player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x)) + 1.5708;
-                    player[web.local_id].moving = true;
-                    player[web.local_id].targeting = false;
-                    */
+                    player[web.local_id].dest = input.collision.point;
                     #ifdef __EMSCRIPTEN__
-                    JS_SendInput(player[web.local_id].destination.x, player[web.local_id].destination.y, MBR, PRESSED, 2);
+                    JS_SendInput(player[web.local_id].dest.x, player[web.local_id].dest.y, MBR, PRESSED, 2);
+                    #else
+                    player_states[web.local_id].status_flags |= IS_MOVING;
+                    player_states[web.local_id].status_flags &= ~IS_CASTING;
                     #endif  
+                    vk.dest_circle = true;
+                    vk.dest_timer = 0.0f;
                 }
             }
         } break;
@@ -1046,20 +1177,18 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
             {
                 if (input.a.pressed)
                 {
-                    /*
-                    input.collision = GetRayCollisionBox(input.ray, player[web.enemy_id].bb);
-                    if (!input.collision.hit) break;
-
-                    player[web.local_id].destination = input.collision.point;
-                    player[web.local_id].movement.x = player[web.local_id].destination.x - player[web.local_id].position.x;
-                    player[web.local_id].movement.y = player[web.local_id].destination.y - player[web.local_id].position.y;
-
-                    player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x)) + 1.5708;
-
-                    player[web.local_id].moving = false;
-                    SetEntityAnimation(&player[web.local_id], 3, true);
                     input.a.pressed = false;
-                    */
+                    vk.dest_circle = false;
+                    input.collision = GetRayCollisionBox(input.ray, player[web.enemy_id].bb);
+                    if (input.collision.hit)
+                    {
+                        player[web.local_id].dest = input.collision.point;
+                        player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x)) + 1.5708;
+
+                        #ifdef __EMSCRIPTEN__
+                        JS_SendInput(player[web.local_id].dest.x, player[web.local_id].dest.y, MBR, PRESSED, web.enemy_id);
+                        #endif 
+                    }
                 }
             }
         } break;
@@ -1294,7 +1423,7 @@ void UploadTextureLayer(uint32_t tex_id, uint32_t width, uint32_t height, uint32
         free(padded_pixels);
     }
 }
-void LoadTexture(const char* path, uint32_t tex_id, uint32_t max_mipmaps)
+void LoadTexture(const char* path, uint32_t tex_id)
 {
     int w, h, c;
     stbi_uc* pixels = stbi_load(path, &w, &h, &c, 4);
@@ -1313,7 +1442,7 @@ void LoadTexture(const char* path, uint32_t tex_id, uint32_t max_mipmaps)
     memcpy(current_pixels, pixels, current_size);
     stbi_image_free(pixels);
 
-    for (uint32_t level = 0; level < max_mipmaps; ++level)
+    for (uint32_t level = 0; level < 10; ++level)
     {
         UploadTextureLayer(tex_id, current_width, current_height, level, current_pixels);
 
@@ -1372,19 +1501,19 @@ void LoadTexture(const char* path, uint32_t tex_id, uint32_t max_mipmaps)
 void LoadTextures()
 {
     uint32_t offset = 0;
-    LoadTexture("assets/alphamask.png", offset, 1);
+    LoadTexture("assets/alphamask.png", offset);
     offset++;
-    LoadTexture("assets/grass.png", offset, 10);
+    LoadTexture("assets/grass.png", offset);
     offset++;
-    LoadTexture("assets/dirt.png", offset, 10);
+    LoadTexture("assets/dirt.png", offset);
     offset++;
-    LoadTexture("assets/player.png", offset, 10);
+    LoadTexture("assets/player.png", offset);
     offset++;
-    LoadTexture("assets/tree.png", offset, 10);
+    LoadTexture("assets/tree.png", offset);
     offset++;
-    LoadTexture("assets/player_red.png", offset, 10);
+    LoadTexture("assets/player_red.png", offset);
     offset++;
-    LoadTexture("assets/atlas_ui.png", offset, 1);
+    LoadTexture("assets/atlas_ui.png", offset);
 }
 PipelineInfo CreatePipelineInfo(uint32_t opaque, uint32_t v_buffer_count, WGPUOptionalBool write, WGPUPrimitiveTopology topology,
                                 WGPUCompareFunction compare, WGPUCullMode cull_mode)
@@ -1712,6 +1841,63 @@ void RecordIndirectCmds(ModelMeshes model)
         vk.indirect_cmds[vk.active_commands++] = cmd;
     }
 }
+void BakeModelAnimations(ModelMeshes* model_mesh)
+{
+    if (!model_mesh->mesh || model_mesh->mesh->skin_deformers.count == 0) return;
+    ufbx_skin_deformer* skin = model_mesh->mesh->skin_deformers.data[0];
+
+    for (int i = 0; i < ArrayCount(model_mesh->animation); ++i)
+    {
+        ufbx_anim* anim = model_mesh->animation[i];
+        if (!anim) continue;
+
+        double duration = anim->time_end - anim->time_begin;
+        double sample_rate = 60.0;
+        int total_frames = (int)std::round(duration * sample_rate);
+
+        BakedAnimation& baked = model_mesh->baked_animations[i];
+        baked.duration = (double)total_frames / sample_rate;
+        baked.frames.resize(total_frames);
+
+        for (int f = 0; f < total_frames; ++f)
+        {
+            double time = anim->time_begin + (double)f / sample_rate;
+            if (time > anim->time_end) time = anim->time_end;
+
+            ufbx_evaluate_opts opts = { 0 };
+            ufbx_scene* eval = ufbx_evaluate_scene(model_mesh->anim_scene, anim, time, &opts, NULL);
+
+            baked.frames[f].bone_matrices.resize(skin->clusters.count);
+
+            for (size_t b = 0; b < skin->clusters.count; ++b)
+            {
+                ufbx_skin_cluster* cluster = skin->clusters.data[b];
+                const char* bone_name = cluster->bone_node->name.data;
+                ufbx_node* anim_eval_node = ufbx_find_node(eval, bone_name);
+
+                ufbx_matrix skin_mat;
+                if (anim_eval_node)
+                {
+                    ufbx_matrix bone_world = anim_eval_node->node_to_world;
+                    skin_mat = ufbx_matrix_mul(&bone_world, &cluster->geometry_to_bone);
+                }
+                else
+                {
+                    skin_mat = ufbx_matrix_mul(&cluster->bone_node->node_to_world, &cluster->geometry_to_bone);
+                }
+
+                mat4 bones = {};
+                bones.column[0] = { (float)skin_mat.cols[0].x, (float)skin_mat.cols[0].y, (float)skin_mat.cols[0].z, 0.0f };
+                bones.column[1] = { (float)skin_mat.cols[1].x, (float)skin_mat.cols[1].y, (float)skin_mat.cols[1].z, 0.0f };
+                bones.column[2] = { (float)skin_mat.cols[2].x, (float)skin_mat.cols[2].y, (float)skin_mat.cols[2].z, 0.0f };
+                bones.column[3] = { (float)skin_mat.cols[3].x, (float)skin_mat.cols[3].y, (float)skin_mat.cols[3].z, 1.0f };
+
+                baked.frames[f].bone_matrices[b] = bones;
+            }
+            ufbx_free_scene(eval);
+        }
+    }
+}
 ModelMeshes LoadModel(const char* path)
 {
     ModelMeshes my_model = {};
@@ -1757,18 +1943,18 @@ ModelMeshes LoadModel(const char* path)
             size_t num_tri_indices = mesh->max_face_triangles * 3;
             uint32_t* tri_indices = (uint32_t*)calloc(num_tri_indices, sizeof(uint32_t));
 
-            for (size_t f = 0; f < submesh.num_faces; f++)
+            for (uint32_t f = 0; f < submesh.num_faces; f++)
             {
                 ufbx_face face = mesh->faces.data[submesh.face_indices.data[f]];
 
                 uint32_t num_tris = ufbx_triangulate_face(tri_indices, num_tri_indices, mesh, face);
 
-                for (size_t i = 0; i < num_tris * 3; i++)
+                for (uint32_t i = 0; i < num_tris * 3; i++)
                 {
                     uint32_t index = tri_indices[i];
                     Vertex my_vertex = {};
 
-                    for (int w = 0; w < 4; w++)
+                    for (uint32_t w = 0; w < 4; w++)
                     {
                         my_vertex.weights[w] = 0.0f;
                         my_vertex.joints[w] = 0;
@@ -1785,17 +1971,17 @@ ModelMeshes LoadModel(const char* path)
                             if (num_weights > 4) num_weights = 4;
 
                             float total_weight = 0.0f;
-                            for (size_t i = 0; i < num_weights; i++)
+                            for (uint32_t nw = 0; nw < num_weights; nw++)
                             {
-                                ufbx_skin_weight skin_weight = skin->weights.data[skin_vert.weight_begin + i];
-                                my_vertex.joints[i] = skin_weight.cluster_index;
-                                my_vertex.weights[i] = (float)skin_weight.weight;
+                                ufbx_skin_weight skin_weight = skin->weights.data[skin_vert.weight_begin +nw];
+                                my_vertex.joints[nw] = skin_weight.cluster_index;
+                                my_vertex.weights[nw] = (float)skin_weight.weight;
                                 total_weight += (float)skin_weight.weight;
                             }
 
                             if (total_weight > 0.0f)
                             {
-                                for (size_t w = 0; w < 4; w++)
+                                for (uint32_t w = 0; w < 4; w++)
                                 {
                                     my_vertex.weights[w] /= total_weight;
                                 }
@@ -1828,17 +2014,40 @@ ModelMeshes LoadModel(const char* path)
     }
     my_model.submesh_count = static_cast<uint32_t>(vk.meshes_alloc.size()) - my_model.submesh_index;
 
-    if (scene->anim_stacks.count > 0)
+    return my_model;
+}
+void LoadAnimations(ModelMeshes* model)
+{
+    ufbx_load_opts opts =
     {
-        my_model.scene = scene;
-        my_model.animation[0] = scene->anim_stacks.data[0]->anim;
-        my_model.animation[1] = scene->anim_stacks.data[2]->anim;
-        my_model.animation[2] = scene->anim_stacks.data[4]->anim;
-        my_model.animation[3] = scene->anim_stacks.data[6]->anim;
-        my_model.animation[4] = scene->anim_stacks.data[7]->anim;
+        .target_axes = ufbx_axes_right_handed_z_up,
+        .target_unit_meters = 1.0f,
+    };
+
+    ufbx_error error;
+    model->anim_scene = ufbx_load_file("assets/player.fbx", &opts, &error);
+    if (!model->anim_scene)
+    {
+        fprintf(stderr, "failed to load scene: %s\n", error.description.data);
     }
 
-    return my_model;
+    if (model->anim_scene->anim_stacks.count > 0)
+    {
+        model->animation[0] = model->anim_scene->anim_stacks.data[0]->anim;  //tpose
+        model->animation[1] = model->anim_scene->anim_stacks.data[9]->anim;  //idle
+        model->animation[2] = model->anim_scene->anim_stacks.data[27]->anim; //roll
+        model->animation[3] = model->anim_scene->anim_stacks.data[24]->anim; //punch
+        model->animation[4] = model->anim_scene->anim_stacks.data[36]->anim; //run
+        model->animation[5] = model->anim_scene->anim_stacks.data[34]->anim; //spell
+        model->animation[6] = model->anim_scene->anim_stacks.data[4]->anim;  //death
+        model->animation[7] = model->anim_scene->anim_stacks.data[3]->anim;  //healing
+
+        for (uint32_t i = 0; i < model->anim_scene->anim_stacks.count; i++)
+        {
+            ufbx_string name = model->anim_scene->anim_stacks.data[i]->name;
+            printf("%s %d\n", name.data, i);
+        }
+    }
 }
 void InitModel(const char* path, uint32_t max_instances, uint32_t offset)
 {
@@ -1857,137 +2066,290 @@ void InitModels()
     uint32_t offset = 0;
     InitModel("assets/plane.fbx", 1, offset);
     offset += vk.model_meshes[0].max_instances;
-    InitModel("assets/tree.fbx", 100, offset);
-    offset += vk.model_meshes[1].max_instances;
-    InitModel("assets/player.fbx", 2, offset);
-    offset += vk.model_meshes[2].max_instances;
-    InitModel("assets/minion.fbx", 1, offset);
+    InitModel("assets/female.fbx", 2, offset);
+
+    LoadAnimations(&vk.model_meshes[1]);
+    BakeModelAnimations(&vk.model_meshes[1]);
 }
-void GetBoneMatrices(Entity* player)
+
+void UploadGPU()
 {
-    vk.bones_data.clear();
-    ModelMeshes* mesh = player->model_mesh;
-    if (!mesh->mesh || mesh->mesh->skin_deformers.count == 0) return;
+    cam.view = mat4_look_at(cam.pos, cam.look_at, { 0.0f, 0.0f, 1.0f });
+    gubo.projView = mat4_multiply(cam.proj, cam.view);
+    wgpuQueueWriteBuffer(vk.queue, vk.gubo_buffer.buffer, 0, &gubo, sizeof(gubo));
 
-    ufbx_skin_deformer* skin = mesh->mesh->skin_deformers.data[0];
-    ufbx_anim* curr_anim = mesh->animation[player->current_anim_id];
+    float alpha = web.since_last_packet / web.server_tick;
+    if (alpha > 1.0f) alpha = 1.0f;
 
-    if (player->blend_weight >= 1.0f || player->prev_anim_id == player->current_anim_id)
+    player[web.local_id].render_pos = v3_lerp(player[web.local_id].pos_prev, player[web.local_id].pos_curr, alpha);
+
+    vk.instance_data[vk.model_meshes[1].base_instance].matrix = TSR({ player[web.local_id].pos_curr.x,
+                                                                      player[web.local_id].pos_curr.y, 0.2f }, 2.20f, player[web.local_id].angle);
+    vk.instance_data[vk.model_meshes[1].base_instance].id = 3;
+    vk.instance_data[vk.model_meshes[1].base_instance].skinned = 1;
+    vk.instance_data[vk.model_meshes[1].base_instance].bone_offset = 0;
+    vk.instance_data[vk.model_meshes[1].base_instance].color = { 0.0f, 0.0f, 0.0f , 1.0f };
+
+    player[web.enemy_id].render_pos = v3_lerp(player[web.enemy_id].pos_prev, player[web.enemy_id].pos_curr, alpha);
+
+    vk.instance_data[vk.model_meshes[1].base_instance + 1].matrix = TSR({ player[web.enemy_id].render_pos.x,
+                                                                          player[web.enemy_id].render_pos.y, 0.2f }, 2.20f, player[web.enemy_id].angle);
+    vk.instance_data[vk.model_meshes[1].base_instance + 1].id = 5;
+    vk.instance_data[vk.model_meshes[1].base_instance + 1].skinned = 1;
+    vk.instance_data[vk.model_meshes[1].base_instance + 1].bone_offset = 66;
+    vk.instance_data[vk.model_meshes[1].base_instance + 1].color = { 0.0f, 0.0f, 0.0f , 1.0f };
+
+    size_t start_index = vk.model_meshes[1].base_instance;
+    uint64_t gpu_byte_offset = start_index * sizeof(InstanceData);
+    size_t instance_upload_size = sizeof(InstanceData) * 2;
+    const void* cpu_data_pointer = &vk.instance_data[start_index];
+    wgpuQueueWriteBuffer(vk.queue, vk.instance_buffer.buffer, gpu_byte_offset, cpu_data_pointer, instance_upload_size);
+
+#ifdef __EMSCRIPTEN__
+    player[web.local_id].hp = player_states[web.local_id].hp;
+    if (player_states[web.local_id].hp == 0.0f)
     {
-        ufbx_evaluate_opts opts = { 0 };
-        ufbx_scene* eval = ufbx_evaluate_scene(mesh->scene, curr_anim, player->anim_time, &opts, NULL);
+        player[web.local_id].hp = 100.0f;
+    }
 
-        for (size_t b = 0; b < skin->clusters.count; ++b)
+    player[web.enemy_id].hp = player_states[web.enemy_id].hp;
+    if (player_states[web.enemy_id].hp == 0.0f)
+    {
+        player[web.enemy_id].hp = 100.0f;
+    }
+#endif
+    vk.active_ui = 0;
+    //WriteSmallBar(minion.position, 1.0f);
+    WriteLargeBarEnemy(player[web.enemy_id].pos_curr, 3.7f, player[web.enemy_id].hp);
+    WriteLargeBar(player[web.local_id].pos_curr, 3.7f, player[web.local_id].hp);
+
+    float ability_ui_x = (win.x / 2.0f) - 159.0f;
+    float ability_ui_y = win.y - (win.y / 8.5f);
+    v2 heal_ui_pos = { ability_ui_x + 212.0f, ability_ui_y };
+    v2 roll_ui_pos = { ability_ui_x + 265.0f, ability_ui_y };
+
+    if (player[web.local_id].q_spell.cd == 0.0f)      WriteAbilityUI({ ability_ui_x, ability_ui_y }, { 0.0f, 460.0f });
+    else if (player[web.local_id].q_spell.cd < 3.0f && player[web.local_id].q_spell.cd > 2.0f) WriteAbilityUI({ ability_ui_x, ability_ui_y }, { 106.0f, 354.0f });
+    else if (player[web.local_id].q_spell.cd < 2.0f && player[web.local_id].q_spell.cd > 1.0f) WriteAbilityUI({ ability_ui_x, ability_ui_y }, { 53.0f, 354.0f });
+    else if (player[web.local_id].q_spell.cd < 1.0f && player[web.local_id].q_spell.cd > 0.0f) WriteAbilityUI({ ability_ui_x, ability_ui_y }, { 0.0f, 354.0f });
+
+    WriteAbilityUI({ ability_ui_x + 53.0f,  ability_ui_y }, { 53.0f, 460.0f });
+    WriteAbilityUI({ ability_ui_x + 106.0f, ability_ui_y }, { 106.0f, 460.0f });
+    WriteAbilityUI({ ability_ui_x + 159.0f, ability_ui_y }, { 159.0f, 460.0f });
+
+    if (player[web.local_id].heal_cd == 0.0f) WriteAbilityUI({ heal_ui_pos }, { 212.0f, 460.0f });
+    else if (player[web.local_id].heal_cd < 3.0f && player[web.local_id].heal_cd > 2.0f) WriteAbilityUI({ heal_ui_pos }, { 106.0f, 354.0f });
+    else if (player[web.local_id].heal_cd < 2.0f && player[web.local_id].heal_cd > 1.0f) WriteAbilityUI({ heal_ui_pos }, { 53.0f, 354.0f });
+    else if (player[web.local_id].heal_cd < 1.0f && player[web.local_id].heal_cd > 0.0f) WriteAbilityUI({ heal_ui_pos }, { 0.0f, 354.0f });
+
+    if (player[web.local_id].roll_cd == 0.0f) WriteAbilityUI({ roll_ui_pos }, { 265.0f, 460.0f });
+    else if (player[web.local_id].roll_cd < 3.0f && player[web.local_id].roll_cd > 2.0f) WriteAbilityUI({ roll_ui_pos }, { 106.0f, 354.0f });
+    else if (player[web.local_id].roll_cd < 2.0f && player[web.local_id].roll_cd > 1.0f) WriteAbilityUI({ roll_ui_pos }, { 53.0f, 354.0f });
+    else if (player[web.local_id].roll_cd < 1.0f && player[web.local_id].roll_cd > 0.0f) WriteAbilityUI({ roll_ui_pos }, { 0.0f, 354.0f });
+
+    size_t ui_upload_size = sizeof(InstanceDataUI) * vk.active_ui;
+    wgpuQueueWriteBuffer(vk.queue, vk.instance_ui_buffer.buffer, 0, vk.instance_data_ui, ui_upload_size);
+
+    float offset = 1.5f;
+    float o_auto = 0.12f;
+
+    player[web.local_id].bb.max = { player[web.local_id].pos_curr.x + offset, player[web.local_id].pos_curr.y + offset, player[web.local_id].pos_curr.z + 2.7f };
+    player[web.local_id].bb.min = { player[web.local_id].pos_curr.x - offset, player[web.local_id].pos_curr.y - offset, player[web.local_id].pos_curr.z };
+
+    player[web.enemy_id].bb.max = { player[web.enemy_id].pos_curr.x + offset, player[web.enemy_id].pos_curr.y + offset, player[web.enemy_id].pos_curr.z + 2.7f };
+    player[web.enemy_id].bb.min = { player[web.enemy_id].pos_curr.x - offset, player[web.enemy_id].pos_curr.y - offset, player[web.enemy_id].pos_curr.z };
+
+    player[web.local_id].autos.bb.min = { player[web.local_id].autos.position.x - o_auto,  player[web.local_id].autos.position.y - o_auto,  player[web.local_id].autos.position.z + 4.0f };
+    player[web.local_id].autos.bb.max = { player[web.local_id].autos.position.x + o_auto,  player[web.local_id].autos.position.y + o_auto,  player[web.local_id].autos.position.z + 4.2f };
+
+    player[web.enemy_id].autos.bb.min = { player[web.enemy_id].autos.position.x - o_auto,  player[web.enemy_id].autos.position.y - o_auto,  player[web.enemy_id].autos.position.z + 4.0f };
+    player[web.enemy_id].autos.bb.max = { player[web.enemy_id].autos.position.x + o_auto,  player[web.enemy_id].autos.position.y + o_auto,  player[web.enemy_id].autos.position.z + 4.2f };
+
+    vk.instance_data_wire[0].max = { player[web.local_id].autos.bb.max.x, player[web.local_id].autos.bb.max.y, player[web.local_id].autos.bb.max.z , 0.0f };
+    vk.instance_data_wire[0].min = { player[web.local_id].autos.bb.min.x, player[web.local_id].autos.bb.min.y, player[web.local_id].autos.bb.min.z , 0.0f };
+    vk.instance_data_wire[0].color = { 1.0f, 0.0f, 0.0f, 1.0f };
+    vk.instance_data_wire[0].id = 0;
+
+    vk.instance_data_wire[1].max = { player[web.enemy_id].autos.bb.max.x, player[web.enemy_id].autos.bb.max.y, player[web.enemy_id].autos.bb.max.z , 0.0f };
+    vk.instance_data_wire[1].min = { player[web.enemy_id].autos.bb.min.x, player[web.enemy_id].autos.bb.min.y, player[web.enemy_id].autos.bb.min.z , 0.0f };
+    vk.instance_data_wire[1].color = { 1.0f, 0.0f, 0.0f, 1.0f };
+    vk.instance_data_wire[1].id = 0;
+
+    float mbr_opacity = 0.0f;
+    const float animation_duration = 0.20f;
+
+    if (vk.dest_circle)
+    {
+        vk.dest_timer += vk.physics_dt;
+        mbr_opacity = 0.4f;
+
+        float progress = vk.dest_timer / animation_duration;
+        if (progress > 1.0f)
         {
-            ufbx_skin_cluster* cluster = skin->clusters.data[b];
-            ufbx_matrix bone_world = eval->nodes.data[cluster->bone_node->typed_id]->node_to_world;
-            ufbx_matrix skin_mat = ufbx_matrix_mul(&bone_world, &cluster->geometry_to_bone);
-
-            mat4 bones = {};
-            bones.column[0] = { (float)skin_mat.cols[0].x, (float)skin_mat.cols[0].y, (float)skin_mat.cols[0].z, 0.0f };
-            bones.column[1] = { (float)skin_mat.cols[1].x, (float)skin_mat.cols[1].y, (float)skin_mat.cols[1].z, 0.0f };
-            bones.column[2] = { (float)skin_mat.cols[2].x, (float)skin_mat.cols[2].y, (float)skin_mat.cols[2].z, 0.0f };
-            bones.column[3] = { (float)skin_mat.cols[3].x, (float)skin_mat.cols[3].y, (float)skin_mat.cols[3].z, 1.0f };
-
-            vk.bones_data.push_back(bones);
+            progress = 1.0f;
+            vk.dest_circle = false; 
         }
-        ufbx_free_scene(eval);
+
+        float current_radius = 1.0f * (1.0f - progress);
+
+        vk.instance_data_wire[2].max = {
+            player[web.local_id].dest.x + current_radius,
+            player[web.local_id].dest.y + current_radius,
+            0.05f,
+            0.12f 
+        };
+        vk.instance_data_wire[2].min = {
+            player[web.local_id].dest.x - current_radius,
+            player[web.local_id].dest.y - current_radius,
+            0.05f,
+            0.0f
+        };
     }
     else
     {
-        ufbx_anim* prev_anim = mesh->animation[player->prev_anim_id];
-        ufbx_evaluate_opts opts = { 0 };
+        mbr_opacity = 0.0f;
 
-        ufbx_scene* eval_prev = ufbx_evaluate_scene(mesh->scene, prev_anim, player->prev_anim_time, &opts, NULL);
-        ufbx_scene* eval_curr = ufbx_evaluate_scene(mesh->scene, curr_anim, player->anim_time, &opts, NULL);
+        float default_radius = 1.0f;
+        vk.instance_data_wire[2].max = {
+            player[web.local_id].dest.x + default_radius,
+            player[web.local_id].dest.y + default_radius,
+            0.05f,
+            0.12f
+        };
+        vk.instance_data_wire[2].min = {
+            player[web.local_id].dest.x - default_radius,
+            player[web.local_id].dest.y - default_radius,
+            0.05f,
+            0.0f
+        };
+    }
+    vk.instance_data_wire[2].color = { 0.0f, 1.0f, 0.0f, mbr_opacity };
+    vk.instance_data_wire[2].id = 1;
 
-        float w = player->blend_weight;
-        float inv_w = 1.0f - w;
-
-        for (size_t b = 0; b < skin->clusters.count; ++b)
-        {
-            ufbx_skin_cluster* cluster = skin->clusters.data[b];
-
-            ufbx_matrix bone_prev = eval_prev->nodes.data[cluster->bone_node->typed_id]->node_to_world;
-            ufbx_matrix skin_prev = ufbx_matrix_mul(&bone_prev, &cluster->geometry_to_bone);
-
-            ufbx_matrix bone_curr = eval_curr->nodes.data[cluster->bone_node->typed_id]->node_to_world;
-            ufbx_matrix skin_curr = ufbx_matrix_mul(&bone_curr, &cluster->geometry_to_bone);
-
-            mat4 bones = {};
-            for (int c = 0; c < 3; ++c)
-            {
-                bones.column[c].x = (float)(skin_prev.cols[c].x * inv_w + skin_curr.cols[c].x * w);
-                bones.column[c].y = (float)(skin_prev.cols[c].y * inv_w + skin_curr.cols[c].y * w);
-                bones.column[c].z = (float)(skin_prev.cols[c].z * inv_w + skin_curr.cols[c].z * w);
-                bones.column[c].w = 0.0f;
-            }
-            bones.column[3].x = (float)(skin_prev.cols[3].x * inv_w + skin_curr.cols[3].x * w);
-            bones.column[3].y = (float)(skin_prev.cols[3].y * inv_w + skin_curr.cols[3].y * w);
-            bones.column[3].z = (float)(skin_prev.cols[3].z * inv_w + skin_curr.cols[3].z * w);
-            bones.column[3].w = 1.0f;
-
-            vk.bones_data.push_back(bones);
-        }
-
-        ufbx_free_scene(eval_prev);
-        ufbx_free_scene(eval_curr);
+    float a_opacity = 0.0f;
+    if (input.a.pressed)
+    {
+        a_opacity = 0.4f;
     }
 
-    uint64_t gpu_byte_offset = (uint64_t)player->instance_data.bone_offset * sizeof(mat4);
-    const void* cpu_data_pointer = vk.bones_data.data();
-    uint32_t upload_size = sizeof(mat4) * vk.bones_data.size();
+    vk.instance_data_wire[3].max = { player[web.local_id].pos_curr.x + 10.0f, player[web.local_id].pos_curr.y + 10.0f, 2.25f, 0.0f };
+    vk.instance_data_wire[3].min = { player[web.local_id].pos_curr.x - 10.0f, player[web.local_id].pos_curr.y - 10.0f, 2.25f, 0.0f };
+    vk.instance_data_wire[3].color = { 1.0f, 1.0f, 1.0f, a_opacity };
+    vk.instance_data_wire[3].id = 1;
 
-    wgpuQueueWriteBuffer(vk.queue, vk.bones_buffer.buffer, gpu_byte_offset, cpu_data_pointer, upload_size);
+    if (player_states[web.local_id].status_flags & IS_Q_CHARGING)
+    {
+        player[web.local_id].q_spell.size += 2.00f * vk.physics_dt;
+    }
+    float q_auto = player[web.local_id].q_spell.size;
+
+    player[web.local_id].q_spell.bb.min = { player[web.local_id].q_spell.pos.x - q_auto,  player[web.local_id].q_spell.pos.y - q_auto,  player[web.local_id].q_spell.pos.z + 2.0f };
+    player[web.local_id].q_spell.bb.max = { player[web.local_id].q_spell.pos.x + q_auto,  player[web.local_id].q_spell.pos.y + q_auto,  player[web.local_id].q_spell.pos.z + 2.0f };
+
+    vk.instance_data_wire[4].max = { player[web.local_id].q_spell.bb.max.x, player[web.local_id].q_spell.bb.max.y, player[web.local_id].q_spell.bb.max.z , 0.0f };
+    vk.instance_data_wire[4].min = { player[web.local_id].q_spell.bb.min.x, player[web.local_id].q_spell.bb.min.y, player[web.local_id].q_spell.bb.min.z , 0.0f };
+    vk.instance_data_wire[4].color = { 1.0f, 0.0f, 0.0f, 0.33f };
+    vk.instance_data_wire[4].id = 0;
+
+    if (player_states[web.enemy_id].status_flags & IS_Q_CHARGING)
+    {
+        player[web.enemy_id].q_spell.size += 2.00f * vk.physics_dt;
+    }
+    float qe_auto = player[web.enemy_id].q_spell.size;
+
+    player[web.enemy_id].q_spell.bb.min = { player[web.enemy_id].q_spell.pos.x - qe_auto,  player[web.enemy_id].q_spell.pos.y - qe_auto,  player[web.enemy_id].q_spell.pos.z + 2.0f };
+    player[web.enemy_id].q_spell.bb.max = { player[web.enemy_id].q_spell.pos.x + qe_auto,  player[web.enemy_id].q_spell.pos.y + qe_auto,  player[web.enemy_id].q_spell.pos.z + 2.0f };
+
+    vk.instance_data_wire[5].max = { player[web.enemy_id].q_spell.bb.max.x, player[web.enemy_id].q_spell.bb.max.y, player[web.enemy_id].q_spell.bb.max.z , 0.0f };
+    vk.instance_data_wire[5].min = { player[web.enemy_id].q_spell.bb.min.x, player[web.enemy_id].q_spell.bb.min.y, player[web.enemy_id].q_spell.bb.min.z , 0.0f };
+    vk.instance_data_wire[5].color = { 1.0f, 0.0f, 0.0f, 0.33f };
+    vk.instance_data_wire[5].id = 0;
+
+    size_t bb_upload_size = sizeof(InstanceDataWire) * 6;
+    wgpuQueueWriteBuffer(vk.queue, vk.instance_wire_buffer.buffer, 0, vk.instance_data_wire, bb_upload_size);
 }
-
-void UpdateCamPosition()
+void UpdateCamPosition(double delta)
 {
+    float movement = cam.speed * (float)delta;
+
     if ((input.mouse_pos.x < 30) && (cam.pos.x > 5.0))
     {
-        cam.pos.x -= cam.speed;
-        cam.look_at.x -= cam.speed;
+        cam.pos.x -= movement;
+        cam.look_at.x -= movement;
     }
     else if ((input.mouse_pos.x > win.extent_x - 30.0f) && (cam.pos.x < 45.0f))
     {
-        cam.pos.x += cam.speed;
-        cam.look_at.x += cam.speed;
+        cam.pos.x += movement;
+        cam.look_at.x += movement;
     }
     if ((input.mouse_pos.y < 30) && (cam.pos.y < 30.0f))
-    {
-        cam.pos.y += cam.speed;
-        cam.look_at.y += cam.speed;
+    { 
+        cam.pos.y += movement;
+        cam.look_at.y += movement;
     }
     else if ((input.mouse_pos.y > win.extent_y - 30) && (cam.pos.y > -10.0f))
     {
-        cam.pos.y -= cam.speed;
-        cam.look_at.y -= cam.speed;
+        cam.pos.y -= movement;
+        cam.look_at.y -= movement;
     }
 
     if (input.spacebar.ended_down)
     {
-        cam.pos = { player[web.local_id].position.x, player[web.local_id].position.y - 15.0f, 35.0f };
-        cam.look_at = { player[web.local_id].position.x, player[web.local_id].position.y + 1.0f, 1.0f };
+        cam.pos = { player[web.local_id].pos_curr.x, player[web.local_id].pos_curr.y - 15.0f, 35.0f };
+        cam.look_at = { player[web.local_id].pos_curr.x, player[web.local_id].pos_curr.y + 1.0f, 1.0f };
     }
 
     input.ray.position = { cam.pos };
 }
 void UpdatePositions()
-{   
-#ifdef __EMSCRIPTEN__
+{
+#ifndef __EMSCRIPTEN__
+    player_states[web.local_id].x = player[web.local_id].pos_curr.x;
+    player_states[web.local_id].y = player[web.local_id].pos_curr.y;
+    if (player_states[web.local_id].status_flags & IS_MOVING)
+    {
+        if ((v2_distance({ player[web.local_id].pos_curr.x,   player[web.local_id].pos_curr.y },
+            { player[web.local_id].dest.x,       player[web.local_id].dest.y }) > 0.1f))
+        {
+            player[web.local_id].movement.x = player[web.local_id].dest.x - player[web.local_id].pos_curr.x;
+            player[web.local_id].movement.y = player[web.local_id].dest.y - player[web.local_id].pos_curr.y;
+            player[web.local_id].movement = v3_normalize(player[web.local_id].movement);
+            if (player_states[web.local_id].status_flags & IS_ROLLING)
+            {
+                player[web.local_id].movement *= 13.0f * vk.physics_dt;
+            }
+            else { player[web.local_id].movement *= player[web.local_id].speed; }
+            player[web.local_id].pos_curr += player[web.local_id].movement;
+        }
+        else
+        {
+            player[web.local_id].moving = false;
+            player_states[web.local_id].status_flags &= ~IS_MOVING;
+        }
+
+    }
+#endif
     if (player_states[web.local_id].status_flags & IS_DEAD)
     {
         player[web.local_id].moving = false;
         player[web.local_id].targeting = false;
-        player[web.local_id].position = player[web.local_id].origin;
+        player[web.local_id].pos_curr = player[web.local_id].origin;
         return;
     }
-
-    float alpha = 1.0f - expf(-40.0f * vk.frame_delta);
+#ifdef __EMSCRIPTEN__
+    float alpha = 1.0f - expf(-40.0f * vk.physics_dt);
     float target_x = player_states[web.local_id].x;
     float target_y = player_states[web.local_id].y;
-    player[web.local_id].position.x += (target_x - player[web.local_id].position.x) * alpha;
-    player[web.local_id].position.y += (target_y - player[web.local_id].position.y) * alpha;
+    player[web.local_id].pos_curr.x += (target_x - player[web.local_id].pos_curr.x) * alpha;
+    player[web.local_id].pos_curr.y += (target_y - player[web.local_id].pos_curr.y) * alpha;
+#endif
+
+    if (player_states[web.local_id].status_flags & IS_Q_FLYING)
+    {
+        player[web.local_id].q_spell.pos.x = player_states[web.local_id].qx;
+        player[web.local_id].q_spell.pos.y = player_states[web.local_id].qy;
+        player[web.local_id].q_spell.pos.z = player_states[web.local_id].qz;
+    }
 
     if (player_states[web.local_id].status_flags & IS_CASTING)
     {
@@ -1995,23 +2357,19 @@ void UpdatePositions()
         {
             SetEntityAnimation(&player[web.local_id], 3, true);
         }
+        player[web.local_id].movement.x = player[web.enemy_id].pos_curr.x - player[web.local_id].pos_curr.x;
+        player[web.local_id].movement.y = player[web.enemy_id].pos_curr.y - player[web.local_id].pos_curr.y;
 
-        player[web.local_id].movement.x = player[web.enemy_id].position.x - player[web.local_id].position.x;
-        player[web.local_id].movement.y = player[web.enemy_id].position.y - player[web.local_id].position.y;
-        player[web.local_id].movement = v3_normalize(player[web.local_id].movement);
-        player[web.local_id].movement *= player[web.local_id].speed;
-
-        player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x)) + 1.5708;
+        player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x) - 1.5708f);
         player[web.local_id].moving = false;
     }
     else if (player_states[web.local_id].status_flags & IS_MOVING)
     {
-        player[web.local_id].movement.x = player_states[web.local_id].dx - player[web.local_id].position.x;
-        player[web.local_id].movement.y = player_states[web.local_id].dy - player[web.local_id].position.y;
-        player[web.local_id].movement = v3_normalize(player[web.local_id].movement);
-        player[web.local_id].movement *= player[web.local_id].speed;
+        player[web.local_id].movement.x = player[web.local_id].dest.x - player[web.local_id].pos_curr.x;
+        player[web.local_id].movement.y = player[web.local_id].dest.y - player[web.local_id].pos_curr.y;
 
-        player[web.local_id].angle = (atan2f(player[web.local_id].movement.y, player[web.local_id].movement.x)) + 1.5708;
+        player[web.local_id].angle = (atan2f(player[web.local_id].dest.y - player[web.local_id].pos_curr.y,
+                                             player[web.local_id].dest.x - player[web.local_id].pos_curr.x) - 1.5708f);
         player[web.local_id].moving = true;
     }
     else
@@ -2021,11 +2379,11 @@ void UpdatePositions()
 
     if (!player[web.local_id].autos.moving)
     {
-        player[web.local_id].autos.position = player[web.local_id].position;
+        player[web.local_id].autos.position = player[web.local_id].pos_curr;
     }
     else
     {
-        player[web.local_id].autos.destination = player[web.enemy_id].position;
+        player[web.local_id].autos.destination = player[web.enemy_id].pos_curr;
         player[web.local_id].autos.movement.x = player[web.local_id].autos.destination.x - player[web.local_id].autos.position.x;
         player[web.local_id].autos.movement.y = player[web.local_id].autos.destination.y - player[web.local_id].autos.position.y;
         player[web.local_id].autos.movement = v3_normalize(player[web.local_id].autos.movement);
@@ -2033,13 +2391,54 @@ void UpdatePositions()
         player[web.local_id].autos.position += player[web.local_id].autos.movement;
 
         if (v2_distance({ player[web.local_id].autos.position.x, player[web.local_id].autos.position.y },
-            { player[web.enemy_id].position.x, player[web.enemy_id].position.y }) <= 1.0f)
+            { player[web.enemy_id].pos_curr.x, player[web.enemy_id].pos_curr.y }) <= 1.0f)
         {
             player[web.local_id].autos.moving = false;
-            player[web.local_id].autos.position = player[web.enemy_id].position;
+            player[web.local_id].autos.position = player[web.enemy_id].pos_curr;
         }
     }
-#endif 
+
+    if (player_states[web.local_id].status_flags & IS_Q_CHARGING)
+    {
+        player[web.local_id].q_spell.pos = { player[web.local_id].pos_curr.x, player[web.local_id].pos_curr.y, player[web.local_id].pos_curr.z + 7.0f };
+    }
+    else if (player_states[web.local_id].status_flags & IS_Q_LANDED)
+    {
+        player[web.local_id].q_spell.timer += vk.frame_delta;
+        if (player[web.local_id].q_spell.timer > 4.0f)
+        {
+            player[web.local_id].q_spell.timer = 0.0f;
+            player[web.local_id].q_spell.size = 0.0f;
+            player_states[web.local_id].status_flags &= ~IS_Q_LANDED;
+        }
+    }
+
+    if (player[web.local_id].roll_cd > 0.0f)
+    {
+        player[web.local_id].roll_cd -= vk.frame_delta;
+        if (player[web.local_id].roll_cd < 0.0f)
+        {
+            player[web.local_id].roll_cd = 0.0f;
+        }
+    }
+
+    if (player[web.local_id].heal_cd > 0.0f)
+    {
+        player[web.local_id].heal_cd -= vk.frame_delta;
+        if (player[web.local_id].heal_cd < 0.0f)
+        {
+            player[web.local_id].heal_cd = 0.0f;
+        }
+    }
+
+    if (player[web.local_id].q_spell.cd > 0.0f)
+    {
+        player[web.local_id].q_spell.cd -= vk.frame_delta;
+        if (player[web.local_id].q_spell.cd < 0.0f)
+        {
+            player[web.local_id].q_spell.cd = 0.0f;
+        }
+    }
 }
 void UpdateEnemy()
 {
@@ -2048,15 +2447,22 @@ void UpdateEnemy()
     {
         player[web.enemy_id].moving = false;
         player[web.enemy_id].targeting = false;
-        player[web.enemy_id].position = player[web.enemy_id].origin;
+        player[web.enemy_id].pos_curr = player[web.enemy_id].origin;
         return;
     }
 
-    float alpha = 1.0f - expf(-40.0f * vk.frame_delta);
+    float alpha = 1.0f - expf(-40.0f * vk.physics_dt);
     float target_x = player_states[web.enemy_id].x;
     float target_y = player_states[web.enemy_id].y;
-    player[web.enemy_id].position.x += (target_x - player[web.enemy_id].position.x) * alpha;
-    player[web.enemy_id].position.y += (target_y - player[web.enemy_id].position.y) * alpha;
+    player[web.enemy_id].pos_curr.x += (target_x - player[web.enemy_id].pos_curr.x) * alpha;
+    player[web.enemy_id].pos_curr.y += (target_y - player[web.enemy_id].pos_curr.y) * alpha;
+
+    if (player_states[web.enemy_id].status_flags & IS_Q_FLYING)
+    {
+        player[web.enemy_id].q_spell.pos.x = player_states[web.enemy_id].qx;
+        player[web.enemy_id].q_spell.pos.y = player_states[web.enemy_id].qy;
+        player[web.enemy_id].q_spell.pos.z = player_states[web.enemy_id].qz;
+    }
 
     if (player_states[web.enemy_id].status_flags & IS_CASTING)
     {
@@ -2064,23 +2470,19 @@ void UpdateEnemy()
         {
             SetEntityAnimation(&player[web.enemy_id], 3, true);
         }
+        player[web.enemy_id].movement.x = player[web.local_id].pos_curr.x - player[web.enemy_id].pos_curr.x;
+        player[web.enemy_id].movement.y = player[web.local_id].pos_curr.y - player[web.enemy_id].pos_curr.y;
 
-        player[web.enemy_id].movement.x = player[web.local_id].position.x - player[web.enemy_id].position.x;
-        player[web.enemy_id].movement.y = player[web.local_id].position.y - player[web.enemy_id].position.y;
-        player[web.enemy_id].movement = v3_normalize(player[web.enemy_id].movement);
-        player[web.enemy_id].movement *= player[web.enemy_id].speed;
-
-        player[web.enemy_id].angle = (atan2f(player[web.enemy_id].movement.y, player[web.enemy_id].movement.x)) + 1.5708;
+        player[web.enemy_id].angle = (atan2f(player[web.enemy_id].movement.y, player[web.enemy_id].movement.x)) - 1.5708f;
         player[web.enemy_id].moving = false;
     }
     else if (player_states[web.enemy_id].status_flags & IS_MOVING)
     {
-        player[web.enemy_id].movement.x = player_states[web.enemy_id].dx - player[web.enemy_id].position.x;
-        player[web.enemy_id].movement.y = player_states[web.enemy_id].dy - player[web.enemy_id].position.y;
-        player[web.enemy_id].movement = v3_normalize(player[web.enemy_id].movement);
-        player[web.enemy_id].movement *= player[web.enemy_id].speed;
+        player[web.enemy_id].movement.x = player_states[web.enemy_id].dx - player[web.enemy_id].pos_curr.x;
+        player[web.enemy_id].movement.y = player_states[web.enemy_id].dy - player[web.enemy_id].pos_curr.y;
 
-        player[web.enemy_id].angle = (atan2f(player[web.enemy_id].movement.y, player[web.enemy_id].movement.x)) + 1.5708;
+        player[web.enemy_id].angle = (atan2f(player_states[web.enemy_id].dy - player[web.enemy_id].pos_curr.y,
+                                             player_states[web.enemy_id].dx - player[web.enemy_id].pos_curr.x)) - 1.5708f;
         player[web.enemy_id].moving = true;
     }
     else
@@ -2090,11 +2492,11 @@ void UpdateEnemy()
 
     if (!player[web.enemy_id].autos.moving)
     {
-        player[web.enemy_id].autos.position = player[web.enemy_id].position;
+        player[web.enemy_id].autos.position = player[web.enemy_id].pos_curr;
     }
     else
     {
-        player[web.enemy_id].autos.destination = player[web.local_id].position;
+        player[web.enemy_id].autos.destination = player[web.local_id].pos_curr;
         player[web.enemy_id].autos.movement.x = player[web.enemy_id].autos.destination.x - player[web.enemy_id].autos.position.x;
         player[web.enemy_id].autos.movement.y = player[web.enemy_id].autos.destination.y - player[web.enemy_id].autos.position.y;
         player[web.enemy_id].autos.movement = v3_normalize(player[web.enemy_id].autos.movement);
@@ -2102,53 +2504,89 @@ void UpdateEnemy()
         player[web.enemy_id].autos.position += player[web.enemy_id].autos.movement;
 
         if (v2_distance({ player[web.enemy_id].autos.position.x, player[web.enemy_id].autos.position.y },
-            { player[web.local_id].position.x, player[web.local_id].position.y }) <= 1.0f)
+            { player[web.local_id].pos_curr.x, player[web.local_id].pos_curr.y }) <= 1.0f)
         {
             player[web.enemy_id].autos.moving = false;
-            player[web.enemy_id].autos.position = player[web.local_id].position;
+            player[web.enemy_id].autos.position = player[web.local_id].pos_curr;
+        }
+    }
+
+    if (player_states[web.enemy_id].status_flags & IS_Q_CHARGING)
+    {
+        player[web.enemy_id].q_spell.pos = { player[web.enemy_id].pos_curr.x, player[web.enemy_id].pos_curr.y, player[web.enemy_id].pos_curr.z + 7.0f };
+    }
+    else if (player_states[web.enemy_id].status_flags & IS_Q_LANDED)
+    {
+        if (player[web.enemy_id].q_spell.pos.z <= 0)
+        {
+            player[web.enemy_id].q_spell.pos.z = 0.1f;
+        }
+
+        player[web.enemy_id].q_spell.timer += vk.frame_delta;
+        if (player[web.enemy_id].q_spell.timer > 4.0f)
+        {
+            player[web.enemy_id].q_spell.timer = 0.0f;
+            player[web.enemy_id].q_spell.size = 0.0f;
         }
     }
 #endif 
 }
 void EvaluateAnimations(float delta)
 {
-#ifdef __EMSCRIPTEN__
+    uint32_t local_anim = 1;
+    player[web.local_id].anim_speed = 1.0f;
 
-    if(player_states[web.local_id].status_flags & IS_CASTING)
+    if (player_states[web.local_id].status_flags & IS_ROLLING)
     {
-        SetEntityAnimation(&player[web.local_id], 3, true);
+        local_anim = 2;
+        player[web.local_id].anim_speed = 2.8f;
+    }
+    else if (player_states[web.local_id].status_flags & IS_HEALING)
+    {
+        local_anim = 7;
+    }
+    else if (player_states[web.local_id].status_flags & IS_Q_FLYING)
+    {
+        local_anim = 5;
+    }
+    else if (player_states[web.local_id].status_flags & IS_CASTING)
+    {
+        local_anim = 3;
     }
     else if (player_states[web.local_id].status_flags & IS_MOVING)
     {
-        SetEntityAnimation(&player[web.local_id], 4, true);
+        local_anim = 4;
     }
-    else
-    {
-        SetEntityAnimation(&player[web.local_id], 1, true);
-    }
+    SetEntityAnimation(&player[web.local_id], local_anim, true);
 
-    if (player_states[web.enemy_id].status_flags & IS_CASTING)
+    uint32_t enemy_anim = 1;
+    player[web.enemy_id].anim_speed = 1.0f;
+
+    if (player_states[web.enemy_id].status_flags & IS_ROLLING)
     {
-        SetEntityAnimation(&player[web.enemy_id], 3, true);
+        enemy_anim = 2;
+        player[web.enemy_id].anim_speed = 2.8f;
+    }
+    else if (player_states[web.enemy_id].status_flags & IS_HEALING)
+    {
+        enemy_anim = 7;
+    }
+    else if (player_states[web.enemy_id].status_flags & IS_CASTING)
+    {
+        enemy_anim = 3;
     }
     else if (player_states[web.enemy_id].status_flags & IS_MOVING)
     {
-        SetEntityAnimation(&player[web.enemy_id], 4, true);
+        enemy_anim = 4;
     }
-    else
-    {
-        SetEntityAnimation(&player[web.enemy_id], 1, true);
-    }
+
+    SetEntityAnimation(&player[web.enemy_id], enemy_anim, true);
 
     UpdateEntityAnimation(&player[web.local_id], delta);
     UpdateEntityAnimation(&player[web.enemy_id], delta);
 
-    GetBoneMatrices(&player[web.local_id]);
-    GetBoneMatrices(&player[web.enemy_id]);
-
     CheckAnimationEvents(&player[web.local_id], delta);
     CheckAnimationEvents(&player[web.enemy_id], delta);
-#endif
 }
 void CheckMouseHover()
 {
@@ -2162,7 +2600,7 @@ void CheckMouseHover()
     {
         vk.hovering = false;
 
-        ModelMeshes model = vk.model_meshes[2];
+        ModelMeshes model = vk.model_meshes[1];
         if (vk.indirect_cmds[vk.active_commands].index_count != 0)
         {
             for (uint32_t i = 0; i < model.submesh_count; ++i)
@@ -2184,7 +2622,7 @@ void CheckMouseHover()
 
         if (vk.indirect_cmds[vk.active_commands].index_count == 0)
         {
-            ModelMeshes model = vk.model_meshes[2];
+            ModelMeshes model = vk.model_meshes[1];
             for (uint32_t i = 0; i < model.submesh_count; ++i)
             {
                 uint32_t index = model.submesh_index + i;
@@ -2231,7 +2669,6 @@ void Render()
     if (texture_view == nullptr)
     {
         std::cerr << "failed to acquire surface texture." << std::endl;
-        wgpuTextureViewRelease(texture_view);
         return;
     }
 
@@ -2284,8 +2721,18 @@ void Render()
         }
     }
 
-    wgpuRenderPassEncoderSetPipeline(render_pass, vk.wire_pipeline);
-    wgpuRenderPassEncoderDraw(render_pass, 36, 2, 0, 0);
+    if ((vk.num_boxes > 0) || (vk.num_circles > 0))
+    {
+        wgpuRenderPassEncoderSetPipeline(render_pass, vk.wire_pipeline);
+        if (vk.num_boxes > 0)
+        {
+            wgpuRenderPassEncoderDraw(render_pass, 24, vk.num_boxes, 0, 0);
+        }
+        if (vk.num_circles > 0)
+        {
+            wgpuRenderPassEncoderDraw(render_pass, 36, vk.num_circles, 0, vk.num_boxes);
+        }
+    }
 
     if (vk.active_ui > 0)
     {
@@ -2311,24 +2758,24 @@ void InitWorld()
 {
     cam.model = mat4_diagonal(1.0f);
     cam.proj = mat4_perspective(DegToRad(40.0f), (float)win.extent_x / (float)win.extent_y, 1.0f);
-    cam.speed = 100.0f * vk.physics_dt;
-    world_box.min = { 0.0f, 0.0f, 0.0f };
-    world_box.max = { 50.0f, 50.0f, 0.0f };
+    cam.speed = 80.0f;
+    world_box.min = { 2.5f, 2.5f, 0.0f };
+    world_box.max = { 47.5f, 47.5f, 0.0f };
 
     player[web.local_id] = {};
     player[web.enemy_id] = {};
 
     if (web.local_id == 0)
     {
-        player[web.local_id].position = { 15.0f, 15.0f, 0.0f };
-        player[web.enemy_id].position = { 35.0f, 35.0f, 0.0f };
+        player[web.local_id].pos_curr = { 15.0f, 15.0f, 0.0f };
+        player[web.enemy_id].pos_curr = { 35.0f, 35.0f, 0.0f };
         player[web.local_id].origin = { 15.0f, 15.0f, 0.0f };
         player[web.enemy_id].origin = { 35.0f, 35.0f, 0.0f };
     }
     else
     {
-        player[web.local_id].position = { 35.0f, 35.0f, 0.0f };
-        player[web.enemy_id].position = { 15.0f, 15.0f, 0.0f };
+        player[web.local_id].pos_curr = { 35.0f, 35.0f, 0.0f };
+        player[web.enemy_id].pos_curr = { 15.0f, 15.0f, 0.0f };
         player[web.local_id].origin = { 35.0f, 35.0f, 0.0f };
         player[web.enemy_id].origin = { 15.0f, 15.0f, 0.0f };
     }
@@ -2338,30 +2785,51 @@ void InitWorld()
 
     player[web.local_id].speed = 5.0f * vk.physics_dt;
     player[web.local_id].moving = false;
-    player[web.local_id].model_mesh = &vk.model_meshes[2];
+    player[web.local_id].model_mesh = &vk.model_meshes[1];
     player[web.local_id].instance_data.bone_offset = 0;
     player[web.local_id].current_anim_id = 1;
     player[web.local_id].autos = {};
-    player[web.local_id].autos.position = player[web.local_id].position;;
+    player[web.local_id].autos.position = player[web.local_id].pos_curr;;
     player[web.local_id].autos.speed = 30.0f * vk.physics_dt;
 
     player[web.enemy_id].speed = 5.0f * vk.physics_dt;
     player[web.enemy_id].moving = false;
-    player[web.enemy_id].model_mesh = &vk.model_meshes[2];
-    player[web.enemy_id].instance_data.bone_offset = 33;
+    player[web.enemy_id].model_mesh = &vk.model_meshes[1];
+    player[web.enemy_id].instance_data.bone_offset = 66;
     player[web.enemy_id].current_anim_id = 1;
     player[web.enemy_id].autos = {};
-    player[web.enemy_id].autos.position = player[web.enemy_id].position;
+    player[web.enemy_id].autos.position = player[web.enemy_id].pos_curr;
     player[web.enemy_id].autos.speed = 30.0f * vk.physics_dt;
+
+    player[web.local_id].q_spell = {};
+    player[web.local_id].q_spell.pos = { player[web.local_id].pos_curr.x, player[web.local_id].pos_curr.y, player[web.local_id].pos_curr.z + 7.0f };
+    player[web.local_id].q_spell.speed = 150.0f * vk.physics_dt;
+    player[web.local_id].q_spell.size = 0.0f;
+    player[web.local_id].q_spell.timer = 0.0f;
+
+    player[web.enemy_id].q_spell = {};
+    player[web.enemy_id].q_spell.pos = { player[web.enemy_id].pos_curr.x, player[web.enemy_id].pos_curr.y, player[web.enemy_id].pos_curr.z + 7.0f };
+    player[web.enemy_id].q_spell.speed = 150.0f * vk.physics_dt;
+    player[web.enemy_id].q_spell.size = 0.0f;
+    player[web.enemy_id].q_spell.timer = 0.0f;
 
     gubo = {};
     gubo.window = { (float)win.extent_x, (float)win.extent_y };
 
-    input.mouse_pos.x = WIDTH / 2.0f;
-    input.mouse_pos.y = HEIGHT / 2.0f;
+    input.mouse_pos.x = win.x / 2.0f;
+    input.mouse_pos.y = win.y / 2.0f;
 }
 void InitVk()
 {
+#ifdef __EMSCRIPTEN__
+    int init_width = EM_ASM_INT({
+        return Math.round(window.innerWidth * (window.devicePixelRatio || 1));
+        });
+
+    int init_height = EM_ASM_INT({
+        return Math.round(window.innerHeight * (window.devicePixelRatio || 1));
+        });
+#endif
     //window 
     if (!glfwInit())
     {
@@ -2371,16 +2839,20 @@ void InitVk()
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
 
-    win.handle = glfwCreateWindow(WIDTH, HEIGHT, "Earthworm Applications", nullptr, nullptr);
+#ifdef __EMSCRIPTEN__
+    win.handle = glfwCreateWindow(init_width, init_height, "Earthworm Applications", nullptr, nullptr);
+#else
+    win.handle = glfwCreateWindow(1920, 1080, "Earthworm Applications", nullptr, nullptr);
+#endif
     if (win.handle == nullptr)
     {
         std::cerr << "could not open window." << std::endl;
         return;
     }
     glfwGetFramebufferSize(win.handle, &win.extent_x, &win.extent_y);
-    win.x = WIDTH;
-    win.y = HEIGHT;
+    glfwGetWindowSize(win.handle, &win.x, &win.y);
 
     glfwSetKeyCallback(win.handle, KeyCallback);
     glfwSetMouseButtonCallback(win.handle, MouseButtonCallback);
@@ -2537,7 +3009,7 @@ void InitVk()
     PipelineInfo op_info = CreatePipelineInfo(1, 1, WGPUOptionalBool_True, WGPUPrimitiveTopology_TriangleList,
         WGPUCompareFunction_Less, WGPUCullMode_None);
 
-    PipelineInfo wire_info = CreatePipelineInfo(1, 0, WGPUOptionalBool_True, WGPUPrimitiveTopology_TriangleList,
+    PipelineInfo wire_info = CreatePipelineInfo(0, 0, WGPUOptionalBool_True, WGPUPrimitiveTopology_TriangleList,
         WGPUCompareFunction_Less, WGPUCullMode_None);
 
     PipelineInfo outline_info = CreatePipelineInfo(0, 1, WGPUOptionalBool_False, WGPUPrimitiveTopology_TriangleList,
@@ -2568,9 +3040,9 @@ void InitVk()
 #endif
 }
 
-bool cam_init = false;
 void UpdateGame(float delta)
 {
+    static bool cam_init = false;
     if (!cam_init)
     {
         if (web.local_id == 0)
@@ -2591,14 +3063,22 @@ void UpdateGame(float delta)
     {
         UpdatePositions();
         UpdateEnemy();
-        UpdateCamPosition();
         vk.accumulator -= vk.physics_dt;
     }
-
-    EvaluateAnimations(delta);
     CheckMouseHover();
-    UpdateGPU();
+    EvaluateAnimations(delta);
+
+    CalculateBones(&player[web.local_id]);
+    CalculateBones(&player[web.enemy_id]);
+    UploadBonesGPU(&player[web.local_id]);
+    UploadBonesGPU(&player[web.enemy_id]);
+
+    web.since_last_packet += delta;
+    UploadGPU();
+
+    UpdateCamPosition(delta);
     Render();
+
     double work_end = glfwGetTime();
     double true_cpu_ms = (work_end - vk.last_time) * 1000.0;
 

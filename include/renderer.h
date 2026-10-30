@@ -6,8 +6,6 @@
 #include "include/ufbx.h"
 #include "include/mateo_math.h"
 
-#define WIDTH               1920
-#define HEIGHT              1080
 #define MAX_INSTANCES       200
 #define MAX_INSTANCES_WIRE  200
 #define MAX_INSTANCES_UI    100
@@ -15,6 +13,17 @@
 #define MAX_TEXTURES        20
 #define MAX_BONES           256
 
+#define ArrayCount(Array) (sizeof(Array) / sizeof(Array[0]))
+
+struct BakedBoneFrame 
+{
+    std::vector<mat4> bone_matrices; 
+};
+struct BakedAnimation 
+{
+    std::vector<BakedBoneFrame> frames;
+    double duration = 0.0;
+};
 struct BoundingBox
 {
     v3 max;
@@ -63,12 +72,23 @@ struct Input
         };
     };
 };
+struct QState
+{
+    bool active;
+    v3 pos;
+    v3 dest;
+    v3 mov;
+    float speed;
+    BoundingBox bb;
+    float size;          
+    float timer;       
+    float cd;
+};
 struct Autos
 {
     v3 position;
     v3 destination;
     v3 movement;
-    float angle;
     float speed;
     BoundingBox bb;
     bool moving;
@@ -99,8 +119,10 @@ struct Submesh
 };
 struct ModelMeshes
 {
+    ufbx_scene* anim_scene;
     ufbx_scene* scene;
-    ufbx_anim* animation[5];
+    ufbx_anim* animation[8];
+    BakedAnimation baked_animations[8];
     ufbx_mesh* mesh;
 
     uint32_t submesh_index;
@@ -135,8 +157,10 @@ struct InstanceDataWire
 };
 struct Entity
 {
-    v3 position;
-    v3 destination;
+    v3 render_pos;
+    v3 pos_prev;
+    v3 pos_curr;
+    v3 dest;
     v3 movement;
     v3 origin;
     bool moving;
@@ -146,14 +170,15 @@ struct Entity
     Autos autos;
 
     ModelMeshes* model_mesh;
+    std::vector<mat4> bones_data;
+    std::vector<mat4> prev_bones;
+    std::vector<mat4> curr_bones;
     InstanceData instance_data;
 
     uint32_t current_anim_id = 0;
     double anim_time = 0.0;
     float anim_speed = 1.0f;
     bool is_looping = true;
-    bool in_range = false;
-    bool can_move = true;
     bool targeting = false;
 
     float trigger_time = 0.3f;
@@ -168,6 +193,11 @@ struct Entity
     double prev_anim_time = 0.0;
 
     float hp = 100.0f;
+
+    float roll_cd = 0.0f;
+    float heal_cd = 0.0f;
+
+    QState q_spell;
 };
 struct Vertex
 {
@@ -278,6 +308,13 @@ struct EngineContext
     float physics_dt = 1.0f / 60.0f;
     double frame_delta = physics_dt;
     double last_time = 0.0;
+
+    uint32_t num_boxes = 4;
+    uint32_t num_circles = 2;
+
+    bool dest_circle = false;
+    double dest_timer = 0.0;
+    float dest_radius = 1.0f;
 };
 struct GameContext
 {
@@ -289,7 +326,10 @@ struct WebContext
     uint8_t local_id;
     uint8_t enemy_id;
     bool has_match_started = false;
-    double ping;
+    float raw_ping;
+
+    float since_last_packet = 0.0f;
+    float server_tick = 0.01666667f;
 };
 
 extern EngineContext vk;
@@ -300,6 +340,7 @@ extern Input input;
 extern Camera cam;
 extern Entity player[2];
 extern BoundingBox world_box;
+
 extern const char* plane_shader;
 extern const char* object_shader;
 extern const char* ui_shader;
@@ -310,8 +351,6 @@ void InitWorld();
 void InitVk();
 void UpdateGame(float delta);
 void Render();
-
-#ifdef __EMSCRIPTEN__
 
 #pragma pack(push, 1)
 struct WorldStateHeader
@@ -325,6 +364,7 @@ struct ServerPlayerState
     uint8_t player_id;
     float x, y;
     float dx, dy;
+    float qx, qy, qz;
     float hp;
     uint8_t status_flags;
 };
@@ -334,6 +374,8 @@ extern WebContext web;
 extern ServerPlayerState player_states[2];
 extern const char* yellow;
 extern const char* red;
+
+#ifdef __EMSCRIPTEN__
 
 extern "C"
 {

@@ -391,7 +391,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f 
 {
-    var color = textureSample(texture_array, texture_sampler, in.frag_pos, i32(6));
+    var color = textureSampleLevel(texture_array, texture_sampler, in.frag_pos, i32(6), 0.0);
 
     if (color.a < 0.1) 
     {
@@ -410,6 +410,10 @@ struct VertexOutput
     @builtin(position) position: vec4f,
     @location(0) color: vec4f, 
     @location(1) normal : vec3f,
+    @location(2) @interpolate(flat) instance_id : u32,
+    @location(3) world_pos: vec3f,
+    @location(4) center: vec3f,
+    @location(5) radii: vec2f,
 };
 
 struct InstanceDataBB
@@ -498,20 +502,61 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
         { 
             local_pos = GetQuadPos(instance, vertex_index); 
             local_normal = GetQuadNormal(vertex_index);
+            break;
+        } 
+        case 1:
+        {
+            local_pos = GetQuadPos(instance, vertex_index);
+            out.world_pos = local_pos;
+            out.center = vec3f((instance.min.x + instance.max.x) * 0.5, (instance.min.y + instance.max.y) * 0.5, instance.min.z);
+        
+            let outer_r = (instance.max.x - instance.min.x) * 0.5;
+            let thickness = select(0.15, instance.max.w, instance.max.w > 0.0);
+            out.radii = vec2f(outer_r, max(0.0, outer_r - thickness));
+            break;
         }
-        default:{ local_pos = vec3f(0.0); local_normal = vec3f(0.0);  }
+        default:
+        { 
+            local_pos = vec3f(0.0); 
+            local_normal = vec3f(0.0); 
+            break; 
+        }
     }
 
     out.position = gubo.projView * vec4f(local_pos, 1.0);
     out.color = instance.color;
     out.normal = local_normal;
-
+    out.instance_id = instance.id;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f 
 {
+    let dist = length(in.world_pos.xy - in.center.xy);
+    let smoothing = fwidth(dist) * 2;
+    if (in.instance_id == 1u) 
+        {
+            let outer_r = in.radii.x;
+            let inner_r = in.radii.y;
+        
+            if (dist > outer_r + 0.02 || dist < inner_r - 0.02) 
+            {
+                discard;
+            }
+        
+            let alpha_outer = 1.0 - smoothstep(outer_r - smoothing, outer_r + smoothing, dist);
+            let alpha_inner = smoothstep(inner_r - smoothing, inner_r + smoothing, dist);
+        
+            let final_alpha = alpha_outer * alpha_inner * in.color.a;
+            if (final_alpha <= 0.01) 
+            {
+                discard;
+            }
+
+            return vec4f(in.color.rgb, final_alpha);
+        }
+
     let light_dir = normalize(vec3f(0.5, 1.0, 0.8)); 
     let diff = max(dot(in.normal, light_dir), 0.2); 
 
@@ -593,7 +638,7 @@ fn vs_main(in: VertexInput, @builtin(instance_index) instance_idx: u32) -> Verte
             final_normal = normalize(skinMat3 * in.normals);
     }
 
-    let thickness: f32 = 0.10;
+    let thickness: f32 = 0.04;
     let fattened_pos = final_pos + (final_normal * thickness);
 
     let pos_world = instance.matrix * vec4f(fattened_pos, 1.0);
