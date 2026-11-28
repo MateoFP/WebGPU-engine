@@ -1,4 +1,5 @@
 #include "include/renderer.h"
+#include "include/game.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <webgpu/webgpu_cpp.h>
@@ -15,7 +16,7 @@ void MainLoop()
     vk.frame_delta = current_time - vk.last_time;
     vk.last_time = current_time;
     if (vk.frame_delta > 0.1) vk.frame_delta = 0.1;
-    gubo.time += vk.frame_delta;
+    gc.gubo.time += vk.frame_delta;
 
     if (!web.Connected)
     {
@@ -41,11 +42,12 @@ void MainLoop()
         printf("engine initialized.\n");
         InitWorld();
         printf("world initialized.\n");
-        cam.view = mat4_look_at(cam.pos, cam.look_at, { 0.0f, 0.0f, 1.0f });
-        gubo.projView = mat4_multiply(cam.proj, cam.view);
-        wgpuQueueWriteBuffer(vk.queue, vk.gubo_buffer.buffer, 0, &gubo, sizeof(gubo));
+        gc.cam.view = mat4_look_at(gc.cam.pos, gc.cam.look_at, { 0.0f, 0.0f, 1.0f });
+        gc.gubo.projView = mat4_multiply(gc.cam.proj, gc.cam.view);
+        wgpuQueueWriteBuffer(vk.queue, vk.gubo_buffer.buffer, 0, &gc.gubo, sizeof(gc.gubo));
         Render();
         has_init = true;
+        JS_ShowButtons();
     }
 
     if (!gc.paused && has_init)
@@ -58,7 +60,8 @@ void MainLoop()
     double current_time = glfwGetTime();
     vk.frame_delta = current_time - vk.last_time;
     vk.last_time = current_time;
-    gubo.time += vk.frame_delta;
+    if (vk.frame_delta > 0.1) vk.frame_delta = 0.1;
+    gc.gubo.time += vk.frame_delta;
     glfwPollEvents();
     UpdateGame(vk.frame_delta);
 #endif

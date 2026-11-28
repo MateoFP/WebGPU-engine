@@ -1,6 +1,7 @@
 #pragma once
 #define PI 3.14159265358979323846
 #include <math.h>
+#include <iostream>
 
 struct v2
 {
@@ -160,7 +161,7 @@ inline float clamp(float v, float min, float max)
 }
 inline float DegToRad(float degrees)
 {
-	return (degrees * (PI / 180.0f));
+	return (degrees * ((float)PI / 180.0f));
 }
 inline float InvSqrtF(float Float)
 {
@@ -222,7 +223,7 @@ inline v3 v3_cross(v3 left, v3 right)
 }
 inline v3 v3_normalize(v3 vector)
 {
-    constexpr float min_length_squared = 1e-12f; // Length: 1e-6
+    constexpr float min_length_squared = 1e-12f; 
     const float length_squared = v3_dot(vector, vector);
 
     if (length_squared <= min_length_squared)
@@ -357,29 +358,15 @@ inline mat4 mat4_multiply(mat4 left, mat4 right)
 }
 inline mat4 mat4_perspective(float FOV, float aspect_ratio, float Near)
 {
-	mat4 result = {}; // Initialize all elements to 0.0f safely
+	mat4 result = {}; 
 
-	// 1. Calculate focal scaling based on the field of view
 	float cotangent = 1.0f / tanf(FOV / 2.0f);
 
-	// Horizontal scale (Column 0, Row 0)
 	result.element[0][0] = cotangent / aspect_ratio;
-
-	// Vertical scale (Column 1, Row 1)
 	result.element[1][1] = cotangent;
-
-	// 2. Setup the perspective divide multiplier 
-	// This maps the incoming Z coordinate straight into the W component
 	result.element[2][3] = -1.0f;
-
-	// 3. Configure the infinite far plane depth coefficients
-	// Column 2, Row 2 maps the structural scaling of the Z-axis clip space
 	result.element[2][2] = -1.0f;
-
-	// Column 3, Row 2 holds the linear translation scale offset for the near plane
 	result.element[3][2] = -Near;
-
-	// 4. Ensure the homogeneous coordinate scale constant stays grounded
 	result.element[3][3] = 0.0f;
 
 	return result;

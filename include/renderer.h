@@ -1,10 +1,10 @@
 #pragma once
 #include <webgpu/webgpu.h>
 #include <GLFW/glfw3.h>
-#include <iostream>
 #include <vector> 
 #include "include/ufbx.h"
 #include "include/mateo_math.h"
+#include "include/web.h"
 
 #define MAX_INSTANCES       200
 #define MAX_INSTANCES_WIRE  200
@@ -15,6 +15,37 @@
 
 #define ArrayCount(Array) (sizeof(Array) / sizeof(Array[0]))
 
+enum ActionKeys : uint8_t
+{
+    KEY_A = 1,
+    KEY_S = 2,
+    MBR = 3,
+    MBL = 4,
+    KEY_F = 5,
+    KEY_D = 6,
+    KEY_Q = 7,
+    KEY_E = 8,
+    KEY_R = 9,
+};
+enum KeyFlags : uint8_t
+{
+    PRESSED = 1,
+    RELEASED = 2,
+};
+enum StatusFlags : uint32_t
+{
+    IS_DEAD = 1 << 0,
+    IS_MOVING = 1 << 1,
+    IS_A_CLICKING = 1 << 2,
+    IS_ROLLING = 1 << 3,
+    IS_HEALING = 1 << 4,    //irrelevant
+    IS_E_CLICKING = 1 << 5,
+    IS_R_CLICKING = 1 << 6, //irrelevant
+    IS_D_CLICKING = 1 << 7, 
+    IS_Q_CLICKING = 1 << 8,
+    IS_ROOTED = 1 << 9,
+};
+
 struct BakedBoneFrame 
 {
     std::vector<mat4> bone_matrices; 
@@ -23,6 +54,12 @@ struct BakedAnimation
 {
     std::vector<BakedBoneFrame> frames;
     double duration = 0.0;
+};
+struct Cylinder 
+{
+    v3 pos;   
+    float r;   
+    float h;  
 };
 struct BoundingBox
 {
@@ -61,44 +98,25 @@ struct Input
     RayCollision collision = {};
     Ray ray = {};
     v2 mouse_pos = {};
+    uint8_t current_key;
 
     union
     {
-        ButtonState buttons[2];
+        ButtonState buttons[3];
         struct
         {
             ButtonState spacebar;
             ButtonState a;
+            ButtonState e;
         };
     };
-};
-struct QState
-{
-    bool active;
-    v3 pos;
-    v3 dest;
-    v3 mov;
-    float speed;
-    BoundingBox bb;
-    float size;          
-    float timer;       
-    float cd;
-};
-struct Autos
-{
-    v3 position;
-    v3 destination;
-    v3 movement;
-    float speed;
-    BoundingBox bb;
-    bool moving;
 };
 struct alignas(16) GUBO
 {
     mat4 projView;
     v2 player_dest;
     v2 window;
-    float time;
+    double time;
     float time_rb;
     float time_a;
     uint32_t debug;
@@ -121,8 +139,8 @@ struct ModelMeshes
 {
     ufbx_scene* anim_scene;
     ufbx_scene* scene;
-    ufbx_anim* animation[8];
-    BakedAnimation baked_animations[8];
+    ufbx_anim* animation[12];
+    BakedAnimation baked_animations[12];
     ufbx_mesh* mesh;
 
     uint32_t submesh_index;
@@ -155,21 +173,47 @@ struct InstanceDataWire
     uint32_t id;
     uint32_t pad[3];
 };
+struct E_spell
+{
+    v3 pos;
+    float counter;
+    float cd;
+    bool casted;
+};
+struct Q_spell
+{
+    v3 pos;
+    float counter;
+    float cd;
+    bool casted;
+};
 struct Entity
 {
-    v3 render_pos;
-    v3 pos_prev;
-    v3 pos_curr;
-    v3 dest;
-    v3 movement;
-    v3 origin;
-    bool moving;
-    float angle;
-    float speed;
-    BoundingBox bb;
-    Autos autos;
+    E_spell e_spell;
+    Q_spell q_spell;
 
-    ModelMeshes* model_mesh;
+    Cylinder cylinder;
+
+    v3 queued_dest;
+    bool queued_move;
+
+    v3 pos;
+    v3 dest;
+    v3 mov;
+    v3 origin;
+
+    float angle;
+    float roll_speed;
+    float speed;
+    float heal_speed;
+
+    bool rolling;
+    bool moving;
+    bool a_clicking;
+    bool e_casting;
+    bool q_casting;
+
+    uint32_t human_mesh_index;
     std::vector<mat4> bones_data;
     std::vector<mat4> prev_bones;
     std::vector<mat4> curr_bones;
@@ -181,11 +225,8 @@ struct Entity
     bool is_looping = true;
     bool targeting = false;
 
-    float trigger_time = 0.3f;
+    float trigger_time = 0.25f;
     bool triggered_this_loop = false;
-
-    float cast_time = 0.0f;
-    bool casted = false;
 
     float blend_weight = 1.0f;    
     float blend_duration = 0.07f;
@@ -196,8 +237,10 @@ struct Entity
 
     float roll_cd = 0.0f;
     float heal_cd = 0.0f;
+    float inst_heal_cd = 0.0f;
 
-    QState q_spell;
+    uint32_t roll_frames = 0;
+    uint32_t all_roll_frames = 0;
 };
 struct Vertex
 {
@@ -305,59 +348,50 @@ struct EngineContext
     WGPUSampler linear_sampler;
 
     double accumulator = {};
-    float physics_dt = 1.0f / 60.0f;
+    double physics_dt = 1.0 / 60.0;
     double frame_delta = physics_dt;
     double last_time = 0.0;
 
-    uint32_t num_boxes = 4;
+    uint32_t num_boxes = 0;
     uint32_t num_circles = 2;
+    uint32_t num_cylinders = 2;
+    uint32_t num_spheres = 0;
 
     bool dest_circle = false;
     double dest_timer = 0.0;
     float dest_radius = 1.0f;
 };
-struct GameContext
-{
-    bool paused = true;
-};
 struct WebContext
 {
     bool Connected = false;
-    uint8_t local_id;
-    uint8_t enemy_id;
+    uint8_t host_id;
+    uint8_t guest_id;
     bool has_match_started = false;
     float raw_ping;
 
     float since_last_packet = 0.0f;
     float server_tick = 0.01666667f;
+
+    v3 pos_prev_aattack[50];
 };
-
-extern EngineContext vk;
-extern WindowContext win;
-extern GameContext gc;
-extern GUBO gubo;
-extern Input input;
-extern Camera cam;
-extern Entity player[2];
-extern BoundingBox world_box;
-
-extern const char* plane_shader;
-extern const char* object_shader;
-extern const char* ui_shader;
-extern const char* wire_shader;
-extern const char* outline_shader;
-
-void InitWorld();
-void InitVk();
-void UpdateGame(float delta);
-void Render();
-
 #pragma pack(push, 1)
+struct AAttack
+{
+    v3 origin;
+    v3 pos;
+    v3 mov;
+    float dist_traveled;
+    float speed;
+    float active;
+    uint32_t player_id;
+};
 struct WorldStateHeader
 {
     uint8_t opcode;
     uint32_t server_tick;
     uint8_t player_count;
+    AAttack aattacks_server[50];
+    uint32_t aattacks_count;
 };
 struct ServerPlayerState
 {
@@ -366,41 +400,88 @@ struct ServerPlayerState
     float dx, dy;
     float qx, qy, qz;
     float hp;
-    uint8_t status_flags;
+    uint32_t status_flags;
 };
 #pragma pack(pop)
+struct GameContext
+{
+    bool paused = true;
+    uint32_t active_autos = 0;
+    GUBO gubo;
+    Input input;
+    Camera cam;
+    Entity player_local[2];
+    BoundingBox world_box;
+    ServerPlayerState player_server[2];
+    AAttack auto_attacks[50];
+};
 
+extern EngineContext vk;
+extern WindowContext win;
+extern GameContext gc;
 extern WebContext web;
-extern ServerPlayerState player_states[2];
+
 extern const char* yellow;
 extern const char* red;
 
-#ifdef __EMSCRIPTEN__
+extern const char* plane_shader;
+extern const char* object_shader;
+extern const char* ui_shader;
+extern const char* wire_shader;
+extern const char* outline_shader;
 
-extern "C"
-{
-    void JS_InitAudio();
-    void JS_LoadSound(const char* url_ptr, const char* name_ptr);
-    void JS_PlaySound(const char* name_ptr, float volume);
-    void JS_PlayMusic(const char* name_ptr, float volume);
-    bool JS_IsSoundLoaded(const char* name_ptr);
-    void JS_ConnectToServer();
-    void JS_ShowLobbyLink(const char* code_ptr);
-    void JS_StartLobby();
-    void JS_SendInput(float x, float y, uint8_t action_key, uint8_t key_flags, uint8_t target_id);
-    void JS_Ping(double current_time);
-    void JS_InitPage();
-    void JS_CloseSocket();
-    void JS_PresentError(const char* error_msg, const char* msg_color);
+v3 RayCast(double xpos, double ypos, mat4 view, mat4 projection, float width, float height);
+RayCollision GetRayCollisionBox(Ray ray, BoundingBox box);
+RayCollision GetRayCylinder(Ray ray, Cylinder cyl);
+RayCollision GetRayCollisionAttackPlane(Ray ray);
 
-void FocusCanvas();
-void SetCursor(const char* path);
-void OnEstablishedConnection();
-void OnLostConnection();
-void OnReceiveServerPacket(uint8_t* data, size_t byte_length);
-void StartLobby();
-void ProcessServerState(uint8_t* data, size_t len);
-void SetLocalID(uint8_t local_id);
-}
+mat4 TSR(v3 translate, float scale, float angle);
+void UpdateStatic();
 
-#endif 
+void ConfigSurface();
+
+void PrintString(WGPUStringView sv);
+void DeviceCallback(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* userdata1, void* userdata2);
+void AdapterCallback(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* userdata1, void* userdata2);
+void QueueCallback(WGPUQueueWorkDoneStatus status, WGPUStringView message, void* userdata1, void* userdata2);
+void MappedCallback(WGPUMapAsyncStatus status, WGPUStringView message, void* userdata1, void* userdata2);
+void ErrorCallback(WGPUDevice const* device, WGPUErrorType type, WGPUStringView message, void* userdata1, void* userdata2);
+
+WGPUCommandEncoder BeginCMDbuffer();
+WGPUCommandBuffer EndCMDBuffer(WGPUCommandEncoder encoder);
+void SubmitCMD(WGPUCommandBuffer command);
+
+WGPUTexture CreateTextureArray(uint32_t resolution);
+void UploadTextureLayer(uint32_t tex_id, uint32_t width, uint32_t height, uint32_t mip_level, const uint8_t* raw_pixels);
+void LoadTexture(const char* path, uint32_t tex_id);
+void LoadTextures();
+
+PipelineInfo CreatePipelineInfo(uint32_t opaque, uint32_t v_buffer_count, WGPUOptionalBool write, WGPUPrimitiveTopology topology,
+    WGPUCompareFunction compare, WGPUCullMode cull_mode);
+WGPURenderPipeline CreatePipeline(const char* shaderSource, PipelineInfo pipeline_info);
+
+WGPUBindGroupLayout CreateBindGroupsLayout();
+WGPUBindGroup CreateBindGroups(WGPUBindGroupLayout layout);
+
+WGPUBuffer CreateBuffer(WGPUBufferUsage flags, uint64_t size);
+WGPUBuffer CreateMappedBuffer(WGPUBufferUsage flags, uint64_t size, const void* initialData);
+void CopyBuffer(WGPUBuffer source, WGPUBuffer dest, uint32_t size);
+void InitializeBuffers();
+
+void RecordIndirectCmds(ModelMeshes model);
+void BakeModelAnimations(ModelMeshes* model_mesh);
+ModelMeshes LoadModel(const char* path);
+void LoadAnimations(ModelMeshes* model, const char* anim_path);
+void LoadAnimationsWolf(ModelMeshes* model, const char* anim_path);
+void InitModel(const char* path, uint32_t max_instances, uint32_t offset);
+void InitModels();
+
+void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
+void CursorPosCallback(GLFWwindow* window, double x, double y);
+void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+void FocusCallback(GLFWwindow* window, int focused);
+
+WGPUTextureView AcquireNextFrameView(WGPUSurfaceTexture* surface_tex);
+
+void InitVk();
+void InitWorld();

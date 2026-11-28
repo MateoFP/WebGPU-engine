@@ -40,14 +40,29 @@
             <p id="connecting-status" style="color: #f39c12; font-size: 14px; margin: 10px 0;">Connecting to server...</p>
         </div>
 
-        <div id="generator-section" style="display: none;">
-            <button id="generate-btn" style="padding: 10px 20px; font-size: 14px; cursor: pointer; background: #ff4757; color: white; border: none; border-radius: 4px;">Create Lobby</button>
+   <div id="menu-container" style="display: flex; flex-direction: row; gap: 15px; justify-content: center; align-items: center;">
+        <div id="1v1-section" style="display: none;">
+            <button id="1v1-btn" style="padding: 10px 20px; font-size: 14px; background: #ff4757; color: white; border: none; border-radius: 4px;">1v1</button>
         </div>
 
-        <div id="link-section" style="display: none;">
-            <input type="text" id="invite-link-input" readonly style="padding: 6px; width: 220px; border-radius: 4px; border: 1px solid #444; background: #111; color: white;" />
-            <button id="copy-btn" style="padding: 6px 12px; cursor: pointer; background: #2ed573; color: white; border: none; border-radius: 4px;">Copy</button>
+        <div id="local-section" style="display: none;">
+            <button id="local-btn" style="padding: 10px 20px; font-size: 14px; background: #3b3b3b; color: white; border: none; border-radius: 4px;">Enter World</button>
         </div>
+
+        <div id="invade-section" style="display: none;">
+            <button id="invade-btn" style="padding: 10px 20px; font-size: 14px; background: #3b3b3b; color: white; border: none; border-radius: 4px;">Invade World</button>
+        </div>
+   </div>
+
+        <div id="link-section" style="display: none;">
+            <input type="text" id="invite-link-input" readonly style="padding: 10px; width: 220px; border-radius: 2px; border: 1px solid #444; background: #111; color: white;" />
+            <button id="copy-btn" style="padding: 5px 10px; background: #2ed573; color: white; border: none; border-radius: 4px;">Copy</button>
+        </div>
+
+	<div id="earthworm-section">
+	    <p id="earthworm-text" style="color: #b2bEb5; font-size: 14px; margin: 10px 0;">pker.io is for me to learn to code, and to make an interesting pvp game.<br><br>More at <a href="https://www.youtube.com/@EarthwormApplications" target="_blank">Earthworm Applications</a> on Youtube.</p>
+	</div>
+
     </div>
 
     <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0"></canvas>
@@ -56,7 +71,7 @@
         var Module = {
             canvas: (function() {
                 var canvas = document.getElementById('canvas');
-                canvas.addEventListener("webglcontextlost", function(e) { 
+                canvas.addEventListener("gpucontextlost", function(e) { 
                     alert('GPU context lost. Please reload.'); 
                     e.preventDefault(); 
                 }, false);

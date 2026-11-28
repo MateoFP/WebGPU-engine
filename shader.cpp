@@ -391,7 +391,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f 
 {
-    var color = textureSampleLevel(texture_array, texture_sampler, in.frag_pos, i32(6), 0.0);
+    var color = textureSampleLevel(texture_array, texture_sampler, in.frag_pos, i32(5), 0.0);
 
     if (color.a < 0.1) 
     {
@@ -438,6 +438,127 @@ struct GUBO
 
 @group(0) @binding(0) var<uniform> gubo : GUBO;
 @group(0) @binding(7) var<storage, read> instances : array<InstanceDataBB>;
+
+fn GetSpherePos(instance: InstanceDataBB, v_idx: u32) -> vec3f
+{
+    let center = (instance.min.xyz + instance.max.xyz) * 0.5;
+    let radius = (instance.max.x - instance.min.x) * 0.5;
+
+    let stacks = 8u;  
+    let slices = 16u;  
+    
+    let quad_idx = v_idx / 6u;
+    let tri_vert = v_idx % 6u;
+    
+    let stack_idx = quad_idx / slices;
+    let slice_idx = quad_idx % slices;
+    
+    let phi0 = f32(stack_idx) * (3.14159265 / f32(stacks));
+    let phi1 = f32(stack_idx + 1u) * (3.14159265 / f32(stacks));
+    let theta0 = f32(slice_idx) * (6.2831853 / f32(slices));
+    let theta1 = f32(slice_idx + 1u) * (6.2831853 / f32(slices));
+
+    var local_corner = 0u;
+    switch(tri_vert) {
+        case 0u: { local_corner = 0u; }
+        case 1u: { local_corner = 1u; }
+        case 2u: { local_corner = 2u; }
+        case 3u: { local_corner = 0u; }
+        case 4u: { local_corner = 2u; }
+        default: { local_corner = 3u; }
+    }
+
+    let use_phi1 = (local_corner == 2u || local_corner == 3u);
+    let use_theta1 = (local_corner == 1u || local_corner == 2u);
+
+    let phi = select(phi0, phi1, use_phi1);
+    let theta = select(theta0, theta1, use_theta1);
+
+    let x = radius * sin(phi) * cos(theta);
+    let y = radius * sin(phi) * sin(theta);
+    let z = radius * cos(phi);
+
+    return center + vec3f(x, y, z);
+}
+
+fn GetCylinderPos(instance: InstanceDataBB, v_idx: u32) -> vec3f
+{
+    let center = vec3f(
+        (instance.min.x + instance.max.x) * 0.5, 
+        (instance.min.y + instance.max.y) * 0.5, 
+        instance.min.z
+    );
+    let radius = (instance.max.x - instance.min.x) * 0.5;
+    let height = instance.max.z - instance.min.z;
+    
+    let segments = 16u;
+    let side_vertex_count = segments * 6u; // 96 verts (sides)
+    let cap_vertex_count = segments * 3u;  // 48 verts (top cap)
+    
+    if (v_idx < side_vertex_count)
+    {
+        let quad_idx = v_idx / 6u;
+        let tri_vert = v_idx % 6u;
+        
+        let angle0 = f32(quad_idx) * (6.2831853 / f32(segments));
+        let angle1 = f32(quad_idx + 1u) * (6.2831853 / f32(segments));
+        
+        var local_corner = 0u;
+        switch(tri_vert) {
+            case 0u: { local_corner = 0u; }
+            case 1u: { local_corner = 1u; }
+            case 2u: { local_corner = 2u; }
+            case 3u: { local_corner = 0u; }
+            case 4u: { local_corner = 2u; }
+            default: { local_corner = 3u; }
+        }
+        
+        let is_top = (local_corner == 2u || local_corner == 3u);
+        let use_angle1 = (local_corner == 1u || local_corner == 2u);
+        let angle = select(angle0, angle1, use_angle1);
+        let z_offset = select(0.0, height, is_top);
+        
+        return center + vec3f(cos(angle) * radius, sin(angle) * radius, z_offset);
+    }
+    else if (v_idx < side_vertex_count + cap_vertex_count)
+    {
+        let local_idx = v_idx - side_vertex_count;
+        let tri_idx = local_idx / 3u;
+        let sub_vert = local_idx % 3u;
+        
+        let angle0 = f32(tri_idx) * (6.2831853 / f32(segments));
+        let angle1 = f32(tri_idx + 1u) * (6.2831853 / f32(segments));
+        
+        if (sub_vert == 0u) { return center + vec3f(0.0, 0.0, height); }
+        else if (sub_vert == 1u) { return center + vec3f(cos(angle0) * radius, sin(angle0) * radius, height); }
+        else { return center + vec3f(cos(angle1) * radius, sin(angle1) * radius, height); }
+    }
+    else
+    {
+        let local_idx = v_idx - (side_vertex_count + cap_vertex_count);
+        let tri_idx = local_idx / 3u;
+        let sub_vert = local_idx % 3u;
+        
+        let angle0 = f32(tri_idx) * (6.2831853 / f32(segments));
+        let angle1 = f32(tri_idx + 1u) * (6.2831853 / f32(segments));
+        
+        if (sub_vert == 0u) { return center + vec3f(0.0, 0.0, 0.0); }
+        else if (sub_vert == 1u) { return center + vec3f(cos(angle1) * radius, sin(angle1) * radius, 0.0); }
+        else { return center + vec3f(cos(angle0) * radius, sin(angle0) * radius, 0.0); }
+    }
+}
+
+fn GetCylinderNormal(local_pos: vec3f, center: vec3f, height: f32) -> vec3f
+{
+    if (abs(local_pos.z - (center.z + height)) < 0.001) {
+        return vec3f(0.0, 0.0, 1.0);
+    }
+    if (abs(local_pos.z - center.z) < 0.001) {
+        return vec3f(0.0, 0.0, -1.0);
+    }
+    let rel = local_pos.xy - center.xy;
+    return vec3f(normalize(rel), 0.0);
+}
 
 fn GetQuadPos(instance: InstanceDataBB, v_idx: u32) -> vec3f 
 {
@@ -515,6 +636,33 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
             out.radii = vec2f(outer_r, max(0.0, outer_r - thickness));
             break;
         }
+        case 2:
+        {
+            local_pos = GetCylinderPos(instance, vertex_index);
+            out.world_pos = local_pos;
+            
+            out.center = vec3f(
+                (instance.min.x + instance.max.x) * 0.5, 
+                (instance.min.y + instance.max.y) * 0.5, 
+                instance.min.z
+            );
+            
+            let height = instance.max.z - instance.min.z;
+            
+            out.radii = vec2f((instance.max.x - instance.min.x) * 0.5, height);
+            local_normal = GetCylinderNormal(local_pos, out.center, height);
+            break;
+        } 
+        case 3:
+        {
+            local_pos = GetSpherePos(instance, vertex_index);
+            out.world_pos = local_pos;
+            out.center = (instance.min.xyz + instance.max.xyz) * 0.5;
+            let radius = (instance.max.x - instance.min.x) * 0.5;
+            out.radii = vec2f(radius, 0.0);
+            local_normal = normalize(local_pos - out.center);
+            break;
+        }
         default:
         { 
             local_pos = vec3f(0.0); 
@@ -556,6 +704,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f
 
             return vec4f(in.color.rgb, final_alpha);
         }
+    else if(in.instance_id == 2u)
+    {
+        let radius = in.radii.x;
+        
+        if (dist > radius) 
+        {
+            discard;
+        }
+        
+        let alpha = 1.0 - smoothstep(radius - smoothing, radius, dist);
+        return vec4f(in.color.rgb, in.color.a * alpha);
+
+    }
 
     let light_dir = normalize(vec3f(0.5, 1.0, 0.8)); 
     let diff = max(dot(in.normal, light_dir), 0.2); 
