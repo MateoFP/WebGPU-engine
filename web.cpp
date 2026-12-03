@@ -351,7 +351,9 @@ EM_JS(void, JS_ConnectToServer, (),
         }
 
         console.log("Connecting to server.");
-        globalThis.pkerSocket = new WebSocket("wss://game.pker.io:8443", "tcp-protocol");
+        globalThis.pkerSocket = new WebSocket("ws://127.0.0.1:8080", "tcp-protocol");
+        //globalThis.pkerSocket = new WebSocket("wss://game.pker.io:8443", "tcp-protocol");
+
         globalThis.pkerSocket.binaryType = "arraybuffer";
 
         const urlParams = new URLSearchParams(window.location.search);
@@ -473,6 +475,10 @@ EM_JS(void, JS_SendInput, (float x, float y, uint8_t action_key, uint8_t key_fla
         {
             globalThis.pkerSocket.send(globalThis.input_buffer);
         }
+        else
+        {
+            printf("[ERROR] input_buffer dropped.\n");
+        }
     });
 EM_JS(void, JS_Ping, (double current_time),
     {
@@ -492,7 +498,6 @@ EM_JS(void, JS_Ping, (double current_time),
             globalThis.pkerSocket.send(globalThis.ping_buffer);
         }
     });
-
 EM_JS(void, JS_InitPage, (),
     {
         const copyBtn = document.getElementById("copy-btn");

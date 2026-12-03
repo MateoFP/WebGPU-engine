@@ -185,7 +185,7 @@ void CheckAnimationEvents(Entity* entity, double delta, uint32_t player_id)
     {
         entity->triggered_this_loop = false;
     }
-    if ((!entity->triggered_this_loop) && (entity->anim_time >= entity->trigger_time) && (entity->current_anim_id == 3))
+    if ((!entity->triggered_this_loop) && (entity->anim_time >= 0.25f) && (entity->current_anim_id == 3))
     {
         #ifdef __EMSCRIPTEN__
         JS_PlaySound("click", 0.015f);
@@ -881,6 +881,11 @@ void UpdateLocalCDs()
 }
 void UpdateEnemy()
 {
+    #ifndef __EMSCRIPTEN__
+    gc.player_server[web.guest_id].x = gc.player_local[web.host_id].pos.x - 5.0f;
+    gc.player_server[web.guest_id].y = gc.player_local[web.host_id].pos.y - 5.0f;
+    #endif
+
     if (gc.player_server[web.guest_id].status_flags & IS_DEAD)
     {
         gc.player_local[web.guest_id].pos = gc.player_local[web.guest_id].origin;
@@ -1128,10 +1133,11 @@ void UpdateGame(double delta)
 
     static double print_timer = 0.0;
     print_timer += delta;
-    if (print_timer >= 5.0)
+    if (print_timer >= 1.0)
     {
         double current_fps = 1000.0 / true_cpu_ms;
-        printf("%.2f cpu ms | %.1f FPS\n", true_cpu_ms, current_fps);
-        print_timer -= 5.0;
+        printf("%.2f\n", vk.last_time);
+        //printf("%.2f cpu ms | %.1f FPS\n", true_cpu_ms, current_fps);
+        print_timer -= 1.0;
     }
 }

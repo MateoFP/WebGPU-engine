@@ -223,9 +223,7 @@ struct Entity
     double anim_time = 0.0;
     float anim_speed = 1.0f;
     bool is_looping = true;
-    bool targeting = false;
 
-    float trigger_time = 0.25f;
     bool triggered_this_loop = false;
 
     float blend_weight = 1.0f;    

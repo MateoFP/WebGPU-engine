@@ -1095,8 +1095,8 @@ void LoadAnimations(ModelMeshes* model, const char* anim_path)
         model->animation[3] = model->anim_scene->anim_stacks.data[24]->anim; //punch
         model->animation[4] = model->anim_scene->anim_stacks.data[36]->anim; //run
         model->animation[5] = model->anim_scene->anim_stacks.data[34]->anim; //spell
-        model->animation[6] = model->anim_scene->anim_stacks.data[41]->anim; //slow walk
-        model->animation[7] = model->anim_scene->anim_stacks.data[2]->anim;
+        model->animation[6] = model->anim_scene->anim_stacks.data[4]->anim; //slow walk 41
+        model->animation[7] = model->anim_scene->anim_stacks.data[4]->anim;
         model->animation[8] = model->anim_scene->anim_stacks.data[24]->anim;
         model->animation[9] = model->anim_scene->anim_stacks.data[36]->anim; 
         model->animation[10] = model->anim_scene->anim_stacks.data[34]->anim; 
