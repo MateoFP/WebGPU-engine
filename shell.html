@@ -21,7 +21,6 @@
             position: absolute;
             top: 50%;
             left: 50%;
-            transform: translate(-50%, -50%);
             z-index: 10; 
             background: rgba(0, 0, 0, 0.85);
             padding: 20px;
@@ -30,26 +29,39 @@
             font-family: sans-serif;
             box-shadow: 0 4px 12px rgba(0,0,0,0.5);
             text-align: center;
+ 	    display: none;
+            transform: translate(-50%, -50%);
         }
     </style>
 </head>
 <body>
 
     <div id="lobby-ui">	
-        <div id="connecting-section">
+        
+       <div id="server-container" style="display: none; flex-direction: row; gap: 15px; justify-content: center; align-items: center;">
+
+            <div id="eu-section">
+                <button id="eu_btn" style="padding: 10px 20px; font-size: 14px; background: #ff4757; color: white; border: none; border-radius: 4px;">EU</button>
+            </div>
+            <div id="na-section">
+                <button id="na_btn" style="padding: 10px 20px; font-size: 14px; background: #ff4757; color: white; border: none; border-radius: 4px;">NA</button>
+            </div>
+        </div>
+    
+        <div id="connecting-section" style="display: none;">
             <p id="connecting-status" style="color: #f39c12; font-size: 14px; margin: 10px 0;">Connecting to server...</p>
         </div>
 
-   <div id="menu-container" style="display: flex; flex-direction: row; gap: 15px; justify-content: center; align-items: center;">
-        <div id="1v1-section" style="display: none;">
+   <div id="menu-container" style="display: none; flex-direction: row; gap: 15px; justify-content: center; align-items: center;">
+        <div id="1v1-section">
             <button id="1v1-btn" style="padding: 10px 20px; font-size: 14px; background: #ff4757; color: white; border: none; border-radius: 4px;">1v1</button>
         </div>
 
-        <div id="local-section" style="display: none;">
+        <div id="local-section">
             <button id="local-btn" style="padding: 10px 20px; font-size: 14px; background: #3b3b3b; color: white; border: none; border-radius: 4px;">Enter World</button>
         </div>
 
-        <div id="invade-section" style="display: none;">
+        <div id="invade-section">
             <button id="invade-btn" style="padding: 10px 20px; font-size: 14px; background: #3b3b3b; color: white; border: none; border-radius: 4px;">Invade World</button>
         </div>
    </div>
@@ -60,7 +72,7 @@
         </div>
 
 	<div id="earthworm-section">
-	    <p id="earthworm-text" style="color: #b2bEb5; font-size: 14px; margin: 10px 0;">pker.io is for me to learn to code, and to make an interesting pvp game.<br><br>More at <a href="https://www.youtube.com/@EarthwormApplications" target="_blank">Earthworm Applications</a> on Youtube.</p>
+	    <p id="earthworm-text" style="color: #b2bEb5; font-size: 14px; margin: 10px 0;">pker.io is for me to learn to code, and to make an interesting pvp game.<br>More at <a href="https://www.youtube.com/@EarthwormApplications" target="_blank">Earthworm Applications</a> on Youtube.</p>
 	</div>
 
     </div>

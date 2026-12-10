@@ -22,9 +22,7 @@ EM_JS(void, JS_ShowLobbyLink, (const char* code_ptr),
     {
         const code = UTF8ToString(code_ptr);
 
-        document.getElementById("1v1-section").style.display = "none";
-        document.getElementById("local-section").style.display = "none"; //new
-        document.getElementById("invade-section").style.display = "none"; //new
+        document.getElementById("menu-container").style.display = "none";
         document.getElementById("link-section").style.display = "block";
 
         const input = document.getElementById("invite-link-input");
@@ -45,9 +43,9 @@ EM_JS(void, JS_CloseSocket, (),
     {
         document.getElementById("invite-link-input").style.display = "none";
         document.getElementById("copy-btn").style.display = "none";
-        document.getElementById("1v1-section").style.display = "none";
-        document.getElementById("local-section").style.display = "none"; //new
-        document.getElementById("invade-section").style.display = "none"; //new
+        document.getElementById("menu-container").style.display = "none";
+
+
         if (globalThis.pkerSocket)
         {
             globalThis.pkerSocket.close(1000, "Lobby destroyed.");
@@ -110,6 +108,12 @@ extern "C"
         void StartLobby()
     {
         gc.paused = false;
+    }
+
+    EMSCRIPTEN_KEEPALIVE
+        void SetServerID(char server_char)
+    {
+        web.server_id = server_char;
     }
 
     EMSCRIPTEN_KEEPALIVE
@@ -351,9 +355,15 @@ EM_JS(void, JS_ConnectToServer, (),
         }
 
         console.log("Connecting to server.");
-        globalThis.pkerSocket = new WebSocket("ws://127.0.0.1:8080", "tcp-protocol");
-        //globalThis.pkerSocket = new WebSocket("wss://game.pker.io:8443", "tcp-protocol");
-
+        //globalThis.pkerSocket = new WebSocket("ws://127.0.0.1:8080", "tcp-protocol");
+        if (globalThis.server_id == 0)
+        {
+            globalThis.pkerSocket = new WebSocket("wss://game.pker.io:8443", "tcp-protocol");
+        }
+        else
+        {
+            globalThis.pkerSocket = new WebSocket("wss://na1.pker.io:8443", "tcp-protocol");
+        }
         globalThis.pkerSocket.binaryType = "arraybuffer";
 
         const urlParams = new URLSearchParams(window.location.search);
@@ -426,18 +436,14 @@ EM_JS(void, JS_ShowButtons, (),
         const urlParams = new URLSearchParams(window.location.search);
         const targetCode = urlParams.get('code');
 
+        document.getElementById("connecting-section").style.display = "none";
+
         if (!targetCode)
         {
-            document.getElementById("1v1-section").style.display = "block";
-            document.getElementById("local-section").style.display = "block";
-            document.getElementById("invade-section").style.display = "block";
-            document.getElementById("connecting-section").style.display = "none";
+            document.getElementById("menu-container").style.display = "flex";
         }
         else
         {
-            document.getElementById("invite-link-input").style.display = "none";
-            document.getElementById("copy-btn").style.display = "none";
-            document.getElementById("1v1-section").style.display = "none";
 
             const encoder = new TextEncoder();
             const codeBytes = encoder.encode(targetCode);
@@ -450,7 +456,6 @@ EM_JS(void, JS_ShowButtons, (),
                 packet.set(codeBytes, 1);
 
                 globalThis.pkerSocket.send(packet);
-                console.log("Sent Lobby Code.\n");
                 window.history.replaceState({}, document.title, window.location.pathname);
             }
         }
@@ -477,7 +482,7 @@ EM_JS(void, JS_SendInput, (float x, float y, uint8_t action_key, uint8_t key_fla
         }
         else
         {
-            printf("[ERROR] input_buffer dropped.\n");
+            console.error("[ERROR] input_buffer dropped.\n");
         }
     });
 EM_JS(void, JS_Ping, (double current_time),
@@ -500,37 +505,89 @@ EM_JS(void, JS_Ping, (double current_time),
     });
 EM_JS(void, JS_InitPage, (),
     {
-        const copyBtn = document.getElementById("copy-btn");
-        if (copyBtn)
+        const whole_url = new URLSearchParams(window.location.search);
+        const code = whole_url.get("code");
+        document.getElementById("lobby-ui").style.display = "block";
+
+        if (code == null)
         {
-            copyBtn.onclick = () =>
+            const eu_button = document.getElementById("eu_btn");
+            const na_button = document.getElementById("na_btn");
+            document.getElementById("server-container").style.display = "flex";
+
+            if (eu_button)
             {
-                const input = document.getElementById("invite-link-input");
-                navigator.clipboard.writeText(input.value).then(() =>
+                eu_button.onclick = () =>
                 {
-                    copyBtn.innerText = "Copied";
-                    copyBtn.disabled = true;
-                });
-            };
+                    document.getElementById("server-container").style.display = "none";
+                    document.getElementById("connecting-section").style.display = "block";
+
+                    globalThis.server_id = 0;
+                    _SetServerID('0');
+                    //eu_button.disabled = true;
+                };
+            }
+            if (na_button)
+            {
+                na_button.onclick = () =>
+                {
+                    document.getElementById("server-container").style.display = "none";
+                    document.getElementById("connecting-section").style.display = "block";
+
+                    globalThis.server_id = 1;
+                    _SetServerID('1');
+                    //na_button.disabled = true;
+                };
+            }
+
+            const copyBtn = document.getElementById("copy-btn");
+            if (copyBtn)
+            {
+                copyBtn.onclick = () =>
+                {
+                    const input = document.getElementById("invite-link-input");
+                    navigator.clipboard.writeText(input.value).then(() =>
+                    {
+                        copyBtn.innerText = "Copied";
+                        copyBtn.disabled = true;
+                    });
+                };
+            }
+            const onev1btn = document.getElementById("1v1-btn");
+            if (onev1btn)
+            {
+                onev1btn.onclick = () =>
+                {
+                    document.getElementById("menu-container").style.display = "none";
+
+                    if (globalThis.pkerSocket && globalThis.pkerSocket.readyState == WebSocket.OPEN)
+                    {
+                        const CREATE_CLIENT = 11;
+                        const packet = new Uint8Array([CREATE_CLIENT]);
+                        globalThis.pkerSocket.send(packet);
+                    }
+                };
+            }
         }
-        const onev1btn = document.getElementById("1v1-btn");
-        if (onev1btn)
+        else
         {
-            onev1btn.onclick = () =>
+            document.getElementById("server-container").style.display = "none";
+            document.getElementById("connecting-section").style.display = "block";
+
+            if (code && code.length > 0) 
             {
-                document.getElementById("local-section").style.display = "none";
-                document.getElementById("invade-section").style.display = "none";
-
-                onev1btn.innerText = "Creating...";
-                onev1btn.disabled = true;
-
-                if (globalThis.pkerSocket && globalThis.pkerSocket.readyState == WebSocket.OPEN)
+                const id = code.charAt(0); 
+                if (id == "0")
                 {
-                    const CREATE_CLIENT = 11;
-                    const packet = new Uint8Array([CREATE_CLIENT]);
-                    globalThis.pkerSocket.send(packet);
+                    _SetServerID('0');
+                    globalThis.server_id = 0;
                 }
-            };
+                else
+                {
+                    _SetServerID('1');
+                    globalThis.server_id = 1;
+                }
+            }
         }
 
         const canvas = document.getElementById('canvas');

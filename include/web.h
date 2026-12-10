@@ -25,4 +25,5 @@ extern "C"
     void StartLobby();
     void ProcessServerState(uint8_t* data, size_t len);
     void SetLocalID(uint8_t local_id);
+    void SetServerID(char server_id);
 }

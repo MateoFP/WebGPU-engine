@@ -313,7 +313,7 @@ fn GetFogValue(x: u32, y: u32) -> f32
 
         out_color = vec4<f32>(mix(out_color.rgb, fog_color, fog_factor), out_color.a);
 
-        if (out_color.a < 0.1) 
+        if (out_color.a < 0.5) 
         {
             discard;
         }
@@ -393,7 +393,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f
 {
     var color = textureSampleLevel(texture_array, texture_sampler, in.frag_pos, i32(5), 0.0);
 
-    if (color.a < 0.1) 
+    if (color.a < 0.5) 
     {
         discard;
     }

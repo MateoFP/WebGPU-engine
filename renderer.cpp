@@ -14,6 +14,7 @@
 #include "include/font.h"
 #include "include/stb_image.h"
 #include "include/renderer.h"
+#include "include/game.h"
 
 EngineContext vk = {};
 WindowContext win = {};
@@ -251,21 +252,28 @@ void UpdateStatic()
     ModelMeshes& player_models = vk.model_meshes[1];
     player_models.active_instances = 2;
 
+    ModelMeshes& tree_models = vk.model_meshes[2];
+    tree_models.active_instances = 45;
+
+    ModelMeshes& bush_models = vk.model_meshes[3];
+    bush_models.active_instances = 13;
+
     for (uint32_t i = 0; i < player_models.submesh_count; ++i)
     {
         vk.indirect_cmds[player_models.submesh_index + i].instance_count = player_models.active_instances;
     }
 
-    /*
-    ModelMeshes& wolf_models = vk.model_meshes[2];
-    wolf_models.active_instances = 2;
-
-    for (uint32_t i = 0; i < wolf_models.submesh_count; ++i)
+    for (uint32_t i = 0; i < tree_models.submesh_count; ++i)
     {
-        vk.indirect_cmds[wolf_models.submesh_index + i].instance_count = wolf_models.active_instances;
+        vk.indirect_cmds[tree_models.submesh_index + i].instance_count = tree_models.active_instances;
     }
-    */
-    size_t indirect_upload_size = 100 * sizeof(DrawIndexedIndirectCommand);
+
+    for (uint32_t i = 0; i < bush_models.submesh_count; ++i)
+    {
+        vk.indirect_cmds[bush_models.submesh_index + i].instance_count = bush_models.active_instances;
+    }
+
+    size_t indirect_upload_size = 200 * sizeof(DrawIndexedIndirectCommand);
     wgpuQueueWriteBuffer(vk.queue, vk.indirect_buffer.buffer, 0, vk.indirect_cmds, indirect_upload_size);
 
     vk.instance_data[0].matrix = TSR({ 0.0f, 0.0f, 0.0f }, 1.0f, 0.0f);
@@ -273,7 +281,81 @@ void UpdateStatic()
     vk.instance_data[0].skinned = 0;
     vk.instance_data[0].color = { 0.5f, 0.5f, 0.5f, 1.0f };
 
-    size_t instance_upload_size = sizeof(InstanceData) * 1;
+    vk.instance_data[4].matrix = TSR({ 2.59, 13.72, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[5].matrix = TSR({ 4.13, 17.66, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[6].matrix = TSR({ 3.02, 21.93, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[7].matrix = TSR({ 3.56, 26.89, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[8].matrix = TSR({ 2.64, 32.80, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[9].matrix = TSR({ 3.97, 38.02, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[10].matrix = TSR({ 3.82, 42.93, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[11].matrix = TSR({ 4.85, 46.19, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[12].matrix = TSR({ 8.09, 45.82, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[13].matrix = TSR({ 11.29, 47.33, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[14].matrix = TSR({ 14.14, 45.49, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[15].matrix = TSR({ 18.27, 47.20, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[16].matrix = TSR({ 22.20, 46.40, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[17].matrix = TSR({ 25.52, 46.19, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[18].matrix = TSR({ 28.70, 44.91, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[19].matrix = TSR({ 32.52, 45.21, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[20].matrix = TSR({ 39.61, 44.46, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[21].matrix = TSR({ 37.41, 46.65, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[22].matrix = TSR({ 46.49, 38.45, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[23].matrix = TSR({ 36.44, 45.58, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[24].matrix = TSR({ 45.78, 35.67, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[25].matrix = TSR({ 43.93, 29.83, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[26].matrix = TSR({ 46.95, 32.80, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[27].matrix = TSR({ 47.12, 29.40, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[28].matrix = TSR({ 47.06, 25.83, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[29].matrix = TSR({ 46.10, 23.43, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[30].matrix = TSR({ 43.78, 18.78, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[31].matrix = TSR({ 47.32, 20.82, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[32].matrix = TSR({ 47.14, 16.57, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[33].matrix = TSR({ 46.57, 14.28, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[34].matrix = TSR({ 44.80, 9.97, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[35].matrix = TSR({ 47.04, 6.74, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[36].matrix = TSR({ 46.36, 4.04, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[37].matrix = TSR({ 43.69, 3.04, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[38].matrix = TSR({ 41.04, 2.98, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[39].matrix = TSR({ 39.18, 4.01, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[40].matrix = TSR({ 36.80, 2.98, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[41].matrix = TSR({ 34.46, 3.68, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[42].matrix = TSR({ 32.26, 2.87, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[43].matrix = TSR({ 29.28, 3.10, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[44].matrix = TSR({ 25.94, 2.90, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[45].matrix = TSR({ 22.74, 5.27, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[46].matrix = TSR({ 22.82, 3.23, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[47].matrix = TSR({ 19.36, 3.76, 0.0f }, 3.25f, 0.0f);
+    vk.instance_data[48].matrix = TSR({ 15.74, 3.32, 0.0f }, 3.25f, 0.0f);
+
+    for (uint32_t i = 4; i < 48; i++)
+    {
+        vk.instance_data[i].id = 6;
+        vk.instance_data[i].skinned = 0;
+        vk.instance_data[i].color = { 0.5f, 0.5f, 0.5f, 1.0f };
+    }
+
+    vk.instance_data[104].matrix = TSR({ 5.02, 16.81, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[105].matrix = TSR({ 6.67, 33.53, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[106].matrix = TSR({ 10.62, 26.67, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[107].matrix = TSR({ 20.66, 42.03, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[108].matrix = TSR({ 9.83, 46.30, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[109].matrix = TSR({ 12.67, 39.49, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[110].matrix = TSR({ 35.80, 25.63, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[111].matrix = TSR({ 31.27, 5.61, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[112].matrix = TSR({ 43.98, 15.24, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[113].matrix = TSR({ 22.69, 9.57, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[114].matrix = TSR({ 34.94, 44.55, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[115].matrix = TSR({ 18.20, 34.50, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[116].matrix = TSR({ 7.69, 43.24, 0.0f }, 0.5f, 0.0f);
+
+    for (uint32_t i = 104; i < 116; i++)
+    {
+        vk.instance_data[i].id = 7;
+        vk.instance_data[i].skinned = 0;
+        vk.instance_data[i].color = { 0.5f, 0.5f, 0.5f, 0.0f };
+    }
+
+    size_t instance_upload_size = sizeof(InstanceData) * 117;
     wgpuQueueWriteBuffer(vk.queue, vk.instance_buffer.buffer, 0, vk.instance_data, instance_upload_size);
 }
 
@@ -566,6 +648,12 @@ void LoadTextures()
     LoadTexture("assets/player_red.png", offset);
     offset++;
     LoadTexture("assets/atlas_ui.png", offset);
+    offset++;
+    LoadTexture("assets/tree.png", offset);
+    offset++;
+    LoadTexture("assets/bush.png", offset);
+    offset++;
+    LoadTexture("assets/stone_wall.png", offset);
 }
 
 PipelineInfo CreatePipelineInfo(uint32_t opaque, uint32_t v_buffer_count, WGPUOptionalBool write, WGPUPrimitiveTopology topology,
@@ -897,6 +985,20 @@ void RecordIndirectCmds(ModelMeshes model)
         vk.indirect_cmds[vk.active_commands++] = cmd;
     }
 }
+ufbx_matrix EvalNodeWorldMatrix(ufbx_anim* anim, ufbx_node* node, double time)
+{
+    ufbx_transform local_xform = ufbx_evaluate_transform(anim, node, time);
+    ufbx_matrix world_mat = ufbx_transform_to_matrix(&local_xform);
+
+    for (const ufbx_node* parent = node->parent; parent != nullptr; parent = parent->parent)
+    {
+        ufbx_transform parent_xform = ufbx_evaluate_transform(anim, parent, time);
+        ufbx_matrix parent_mat = ufbx_transform_to_matrix(&parent_xform);
+        world_mat = ufbx_matrix_mul(&parent_mat, &world_mat);
+    }
+
+    return world_mat;
+}
 void BakeModelAnimations(ModelMeshes* model_mesh)
 {
     if (!model_mesh->mesh || model_mesh->mesh->skin_deformers.count == 0) return;
@@ -920,27 +1022,20 @@ void BakeModelAnimations(ModelMeshes* model_mesh)
             double time = anim->time_begin + (double)f / sample_rate;
             if (time > anim->time_end) time = anim->time_end;
 
-            ufbx_evaluate_opts opts = { 0 };
-            ufbx_scene* eval = ufbx_evaluate_scene(model_mesh->anim_scene, anim, time, &opts, NULL);
+            //ufbx_evaluate_opts opts = { 0 };
+            //ufbx_scene* eval = ufbx_evaluate_scene(model_mesh->anim_scene, anim, time, &opts, NULL);
 
             baked.frames[f].bone_matrices.resize(skin->clusters.count);
 
             for (size_t b = 0; b < skin->clusters.count; ++b)
             {
                 ufbx_skin_cluster* cluster = skin->clusters.data[b];
-                const char* bone_name = cluster->bone_node->name.data;
-                ufbx_node* anim_eval_node = ufbx_find_node(eval, bone_name);
+                ufbx_node* bone_node = cluster->bone_node;
+                ufbx_node* anim_node = bone_node ? ufbx_find_node(model_mesh->anim_scene, bone_node->name.data) : nullptr;
+                ufbx_node* target_node = anim_node ? anim_node : bone_node;
 
-                ufbx_matrix skin_mat;
-                if (anim_eval_node)
-                {
-                    ufbx_matrix bone_world = anim_eval_node->node_to_world;
-                    skin_mat = ufbx_matrix_mul(&bone_world, &cluster->geometry_to_bone);
-                }
-                else
-                {
-                    skin_mat = ufbx_matrix_mul(&cluster->bone_node->node_to_world, &cluster->geometry_to_bone);
-                }
+                ufbx_matrix bone_world = EvalNodeWorldMatrix(anim, target_node, time);
+                ufbx_matrix skin_mat = ufbx_matrix_mul(&bone_world, &cluster->geometry_to_bone);
 
                 mat4 bones = {};
                 bones.column[0] = { (float)skin_mat.cols[0].x, (float)skin_mat.cols[0].y, (float)skin_mat.cols[0].z, 0.0f };
@@ -950,7 +1045,7 @@ void BakeModelAnimations(ModelMeshes* model_mesh)
 
                 baked.frames[f].bone_matrices[b] = bones;
             }
-            ufbx_free_scene(eval);
+            //ufbx_free_scene(eval);
         }
     }
 }
@@ -1091,12 +1186,12 @@ void LoadAnimations(ModelMeshes* model, const char* anim_path)
     {
         model->animation[0] = model->anim_scene->anim_stacks.data[0]->anim;  //tpose
         model->animation[1] = model->anim_scene->anim_stacks.data[9]->anim;  //idle
-        model->animation[2] = model->anim_scene->anim_stacks.data[27]->anim; //roll
+        model->animation[2] = model->anim_scene->anim_stacks.data[28]->anim; //roll
         model->animation[3] = model->anim_scene->anim_stacks.data[24]->anim; //punch
-        model->animation[4] = model->anim_scene->anim_stacks.data[36]->anim; //run
-        model->animation[5] = model->anim_scene->anim_stacks.data[34]->anim; //spell
-        model->animation[6] = model->anim_scene->anim_stacks.data[4]->anim; //slow walk 41
-        model->animation[7] = model->anim_scene->anim_stacks.data[4]->anim;
+        model->animation[4] = model->anim_scene->anim_stacks.data[38]->anim; //run
+        model->animation[5] = model->anim_scene->anim_stacks.data[36]->anim; //spell
+        model->animation[6] = model->anim_scene->anim_stacks.data[44]->anim; //slow walk 
+        model->animation[7] = model->anim_scene->anim_stacks.data[4]->anim;  //death
         model->animation[8] = model->anim_scene->anim_stacks.data[24]->anim;
         model->animation[9] = model->anim_scene->anim_stacks.data[36]->anim; 
         model->animation[10] = model->anim_scene->anim_stacks.data[34]->anim; 
@@ -1163,11 +1258,15 @@ void InitModels()
     uint32_t offset = 0;
     InitModel("assets/plane.fbx", 1, offset);
     offset += vk.model_meshes[0].max_instances;
-    InitModel("assets/female.fbx", 2, offset);
+    InitModel("assets/test_model.fbx", 2, offset);
     offset += vk.model_meshes[1].max_instances;
-    //InitModel("assets/Wolf.fbx", 2, offset);
+    InitModel("assets/tree.fbx", 100, offset);
+    offset += vk.model_meshes[2].max_instances;
+    InitModel("assets/bush.fbx", 25, offset);
+    offset += vk.model_meshes[3].max_instances;
+    InitModel("assets/stone_wall.fbx", 25, offset);
 
-    LoadAnimations(&vk.model_meshes[1], "assets/player.fbx");
+    LoadAnimations(&vk.model_meshes[1], "assets/test_anim.fbx");
     BakeModelAnimations(&vk.model_meshes[1]);
 
     //LoadAnimationsWolf(&vk.model_meshes[2], "assets/Wolf.fbx");
@@ -1204,6 +1303,34 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
 
     switch (key)
     {
+        case GLFW_KEY_0:
+        {
+            if (action == GLFW_PRESS)
+            {
+                //print_statics();
+            }
+        } break;
+        case GLFW_KEY_1:
+        {
+            if (action == GLFW_PRESS)
+            {
+                //add_tree();
+            }
+        } break;
+        case GLFW_KEY_2:
+        {
+            if (action == GLFW_PRESS)
+            {
+                //add_bush();
+            }
+        } break;
+        case GLFW_KEY_3:
+        {
+            if (action == GLFW_PRESS)
+            {
+                //add_stone_wall();
+            }
+        } break;
         case GLFW_KEY_Q:
         {
             if (action == GLFW_PRESS && !(mods & GLFW_MOD_SHIFT))
@@ -1220,7 +1347,7 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 gc.player_local[web.host_id].mov.x = dx;
                 gc.player_local[web.host_id].mov.y = dy;
                 gc.player_local[web.host_id].mov = v3_normalize(gc.player_local[web.host_id].mov);
-                gc.player_local[web.host_id].angle = (atan2f(dy, dx)) - 1.5708f;
+                gc.player_local[web.host_id].angle = (atan2f(dy, dx));
 
                 gc.player_server[web.host_id].status_flags &= ~IS_HEALING;
                 gc.player_local[web.host_id].rolling = false;
@@ -1239,7 +1366,6 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
         } break;
         case GLFW_KEY_W:
         {
-
         } break;
         case GLFW_KEY_E:
         {
@@ -1257,7 +1383,7 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 gc.player_local[web.host_id].mov.x = dx;
                 gc.player_local[web.host_id].mov.y = dy;
                 gc.player_local[web.host_id].mov = v3_normalize(gc.player_local[web.host_id].mov);
-                gc.player_local[web.host_id].angle = (atan2f(dy, dx)) - 1.5708f;
+                gc.player_local[web.host_id].angle = (atan2f(dy, dx));
 
                 gc.player_server[web.host_id].status_flags &= ~IS_HEALING;
                 gc.player_local[web.host_id].rolling = false;
@@ -1340,7 +1466,7 @@ void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 gc.player_local[web.host_id].mov.x = dx;
                 gc.player_local[web.host_id].mov.y = dy;
                 gc.player_local[web.host_id].mov = v3_normalize(gc.player_local[web.host_id].mov);
-                gc.player_local[web.host_id].angle = (atan2f(dy, dx)) - 1.5708f;
+                gc.player_local[web.host_id].angle = (atan2f(dy, dx));
 
                 uint32_t active_frames = 14.0f;
                 uint32_t recovery_frames = 2.0f;
@@ -1442,7 +1568,7 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
                 gc.player_local[web.host_id].mov.x  = gc.player_local[web.host_id].dest.x - gc.player_local[web.host_id].pos.x;
                 gc.player_local[web.host_id].mov.y  = gc.player_local[web.host_id].dest.y - gc.player_local[web.host_id].pos.y;
                 gc.player_local[web.host_id].mov    = v3_normalize(gc.player_local[web.host_id].mov);
-                gc.player_local[web.host_id].angle  = (atan2f(gc.player_local[web.host_id].mov.y, gc.player_local[web.host_id].mov.x)) - 1.5708f;
+                gc.player_local[web.host_id].angle  = (atan2f(gc.player_local[web.host_id].mov.y, gc.player_local[web.host_id].mov.x));
 
                 gc.player_local[web.host_id].rolling = false;
                 gc.player_local[web.host_id].a_clicking = false;
@@ -1466,7 +1592,7 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
                 gc.player_local[web.host_id].mov.x = gc.player_local[web.host_id].dest.x - gc.player_local[web.host_id].pos.x;
                 gc.player_local[web.host_id].mov.y = gc.player_local[web.host_id].dest.y - gc.player_local[web.host_id].pos.y;
                 gc.player_local[web.host_id].mov = v3_normalize(gc.player_local[web.host_id].mov);
-                gc.player_local[web.host_id].angle = (atan2f(gc.player_local[web.host_id].mov.y, gc.player_local[web.host_id].mov.x)) - 1.5708f;
+                gc.player_local[web.host_id].angle = (atan2f(gc.player_local[web.host_id].mov.y, gc.player_local[web.host_id].mov.x));
 
                 gc.player_local[web.host_id].moving = false;
                 gc.player_local[web.host_id].rolling = false;

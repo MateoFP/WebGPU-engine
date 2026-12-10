@@ -6,8 +6,9 @@
 #endif
 
 bool has_init = false;
-double timer = 0.0;
 bool connect_initiated = false;
+bool server_selected = false;
+double timer = 0.0;
 
 void MainLoop()
 {
@@ -18,21 +19,29 @@ void MainLoop()
     if (vk.frame_delta > 0.1) vk.frame_delta = 0.1;
     gc.gubo.time += vk.frame_delta;
 
-    if (!web.Connected)
+    if (web.server_id != '3')
     {
-        if (!connect_initiated)
-        {
-            connect_initiated = true;
-            JS_ConnectToServer();
-        }
+        server_selected = true;
     }
-    else 
+
+    if (server_selected)
     {
-        timer += vk.frame_delta;
-        if (timer >= 2.0)
+        if (!web.Connected)
         {
-            JS_Ping(current_time);
-            timer = 0.0;
+            if (!connect_initiated)
+            {
+                connect_initiated = true;
+                JS_ConnectToServer();
+            }
+        }
+        else
+        {
+            timer += vk.frame_delta;
+            if (timer >= 2.0)
+            {
+                JS_Ping(current_time);
+                timer = 0.0;
+            }
         }
     }
 

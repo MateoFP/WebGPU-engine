@@ -1,6 +1,115 @@
 #include "include/game.h"
 #include "include/renderer.h"
 
+void add_tree()
+{
+    ModelMeshes& model = vk.model_meshes[2];
+    if (model.active_instances == model.max_instances) return;
+    vk.model_meshes[2].active_instances++;
+
+    for (uint32_t i = 0; i < model.submesh_count; ++i)
+    {
+        vk.indirect_cmds[model.submesh_index + i].instance_count = model.active_instances;
+    }
+
+    size_t indirect_upload_size = 100 * sizeof(DrawIndexedIndirectCommand);
+    wgpuQueueWriteBuffer(vk.queue, vk.indirect_buffer.buffer, 0, vk.indirect_cmds, indirect_upload_size);
+
+    uint32_t index = model.base_instance + model.active_instances - 1;
+    vk.instance_data[index].matrix = TSR({ gc.player_local[web.host_id].dest.x, gc.player_local[web.host_id].dest.y, -1.0f }, 3.25f, 0.0f);
+    vk.instance_data[index].id = 6;
+    vk.instance_data[index].skinned = 0;
+    vk.instance_data[index].color = { 0.5f, 0.5f, 0.5f, 1.0f };
+
+    uint64_t gpu_byte_offset = index * sizeof(InstanceData);
+    size_t instance_upload_size = sizeof(InstanceData) * 1;
+    const void* cpu_data_pointer = &vk.instance_data[index];
+    wgpuQueueWriteBuffer(vk.queue, vk.instance_buffer.buffer, gpu_byte_offset, cpu_data_pointer, instance_upload_size);
+}
+void add_bush()
+{
+    ModelMeshes& model = vk.model_meshes[3];
+    if (model.active_instances == model.max_instances) return;
+    vk.model_meshes[3].active_instances++;
+
+    for (uint32_t i = 0; i < model.submesh_count; ++i)
+    {
+        vk.indirect_cmds[model.submesh_index + i].instance_count = model.active_instances;
+    }
+
+    size_t indirect_upload_size = 100 * sizeof(DrawIndexedIndirectCommand);
+    wgpuQueueWriteBuffer(vk.queue, vk.indirect_buffer.buffer, 0, vk.indirect_cmds, indirect_upload_size);
+
+    uint32_t index = model.base_instance + model.active_instances - 1;
+    vk.instance_data[index].matrix = TSR({ gc.player_local[web.host_id].dest.x, gc.player_local[web.host_id].dest.y, 0.0f }, 0.5f, 0.0f);
+    vk.instance_data[index].id = 7;
+    vk.instance_data[index].skinned = 0;
+    vk.instance_data[index].color = { 0.5f, 0.5f, 0.5f, 1.0f };
+
+    uint64_t gpu_byte_offset = index * sizeof(InstanceData);
+    size_t instance_upload_size = sizeof(InstanceData) * 1;
+    const void* cpu_data_pointer = &vk.instance_data[index];
+    wgpuQueueWriteBuffer(vk.queue, vk.instance_buffer.buffer, gpu_byte_offset, cpu_data_pointer, instance_upload_size);
+}
+void add_stone_wall()
+{
+    ModelMeshes& model = vk.model_meshes[4];
+    if (model.active_instances == model.max_instances) return;
+    vk.model_meshes[4].active_instances++;
+
+    for (uint32_t i = 0; i < model.submesh_count; ++i)
+    {
+        vk.indirect_cmds[model.submesh_index + i].instance_count = model.active_instances;
+    }
+
+    size_t indirect_upload_size = 100 * sizeof(DrawIndexedIndirectCommand);
+    wgpuQueueWriteBuffer(vk.queue, vk.indirect_buffer.buffer, 0, vk.indirect_cmds, indirect_upload_size);
+
+    uint32_t index = model.base_instance + model.active_instances - 1;
+    vk.instance_data[index].matrix = TSR({ gc.player_local[web.host_id].dest.x, gc.player_local[web.host_id].dest.y, 0.0f }, 1.0f, 0.0f);
+    vk.instance_data[index].id = 8;
+    vk.instance_data[index].skinned = 0;
+    vk.instance_data[index].color = { 0.5f, 0.5f, 0.5f, 1.0f };
+
+    uint64_t gpu_byte_offset = index * sizeof(InstanceData);
+    size_t instance_upload_size = sizeof(InstanceData) * 1;
+    const void* cpu_data_pointer = &vk.instance_data[index];
+    wgpuQueueWriteBuffer(vk.queue, vk.instance_buffer.buffer, gpu_byte_offset, cpu_data_pointer, instance_upload_size);
+}
+void remove_tree()
+{
+    ModelMeshes& model = vk.model_meshes[2];
+    if (model.active_instances <= 1) return;
+    vk.model_meshes[2].active_instances--;
+
+    for (uint32_t i = 0; i < model.submesh_count; ++i)
+    {
+        vk.indirect_cmds[model.submesh_index + i].instance_count = model.active_instances;
+    }
+
+    size_t indirect_upload_size = 100 * sizeof(DrawIndexedIndirectCommand);
+    wgpuQueueWriteBuffer(vk.queue, vk.indirect_buffer.buffer, 0, vk.indirect_cmds, indirect_upload_size);
+}
+void print_statics()
+{
+    ModelMeshes& model_bush = vk.model_meshes[3];
+
+    printf("//--- BUSH: \n");
+    for (int i = 0; i < model_bush.active_instances; i++)
+    {
+        int index = i + model_bush.base_instance;
+        float x = vk.instance_data[index].matrix.column[3].x;
+        float y = vk.instance_data[index].matrix.column[3].y;
+        printf("vk.instance_data[%d].matrix = TSR({ %.2f, %.2f, 0.0f }, 0.5f, 0.0f);\n", index, x, y);
+        /*
+        printf("vk.instance_data[%d].id = 6;\n", i);
+        printf("vk.instance_data[%d].skinned = 0;\n", i);
+        printf("vk.instance_data[%d].color = { 0.5f, 0.5f, 0.5f, 1.0f };\n", i);
+        */
+    }
+    printf("//---\n");
+}
+
 v2 WorldToScreen(v3 world_pos, mat4 view_proj)
 {
     float clip_x = world_pos.x * view_proj.column[0].x + world_pos.y * view_proj.column[1].x + world_pos.z * view_proj.column[2].x + view_proj.column[3].x;
@@ -188,7 +297,7 @@ void CheckAnimationEvents(Entity* entity, double delta, uint32_t player_id)
     if ((!entity->triggered_this_loop) && (entity->anim_time >= 0.25f) && (entity->current_anim_id == 3))
     {
         #ifdef __EMSCRIPTEN__
-        JS_PlaySound("click", 0.015f);
+        JS_PlaySound("click", 1.0f);
         #endif
         entity->triggered_this_loop = true;
     }
@@ -400,11 +509,22 @@ void UploadGPU()
     gc.gubo.projView = mat4_multiply(gc.cam.proj, gc.cam.view);
     wgpuQueueWriteBuffer(vk.queue, vk.gubo_buffer.buffer, 0, &gc.gubo, sizeof(gc.gubo));
 
-    vk.instance_data[vk.model_meshes[1].base_instance] = MakeModelInstance({ gc.player_local[web.host_id].pos.x, gc.player_local[web.host_id].pos.y, 0.2f },
-        2.20f, gc.player_local[web.host_id].angle, 3, 1, 0, { 0.0f, 0.0f, 0.0f , 1.0f });
+    if (web.host_id == 0)
+    {
+        vk.instance_data[vk.model_meshes[1].base_instance] = MakeModelInstance({ gc.player_local[web.host_id].pos.x, gc.player_local[web.host_id].pos.y, 0.2f },
+            2.20f, gc.player_local[web.host_id].angle, 3, 1, 0, { 0.0f, 0.0f, 0.0f , 1.0f });
 
-    vk.instance_data[vk.model_meshes[1].base_instance + 1] = MakeModelInstance({ gc.player_local[web.guest_id].pos.x, gc.player_local[web.guest_id].pos.y, 0.2f },
-        2.20f, gc.player_local[web.guest_id].angle, 4, 1, 66, { 0.0f, 0.0f, 0.0f , 1.0f });
+        vk.instance_data[vk.model_meshes[1].base_instance + 1] = MakeModelInstance({ gc.player_local[web.guest_id].pos.x, gc.player_local[web.guest_id].pos.y, 0.2f },
+            2.20f, gc.player_local[web.guest_id].angle, 4, 1, 66, { 0.0f, 0.0f, 0.0f , 1.0f });
+    }
+    else
+    {
+        vk.instance_data[vk.model_meshes[1].base_instance] = MakeModelInstance({ gc.player_local[web.host_id].pos.x, gc.player_local[web.host_id].pos.y, 0.2f },
+            2.20f, gc.player_local[web.host_id].angle, 4, 1, 0, { 0.0f, 0.0f, 0.0f , 1.0f });
+
+        vk.instance_data[vk.model_meshes[1].base_instance + 1] = MakeModelInstance({ gc.player_local[web.guest_id].pos.x, gc.player_local[web.guest_id].pos.y, 0.2f },
+            2.20f, gc.player_local[web.guest_id].angle, 3, 1, 66, { 0.0f, 0.0f, 0.0f , 1.0f });
+    }
 
     size_t start_index = vk.model_meshes[1].base_instance;
     uint64_t gpu_byte_offset = start_index * sizeof(InstanceData);
@@ -765,7 +885,7 @@ void UpdateLocal()
                     gc.player_local[web.host_id].mov.y = dy;
                     gc.player_local[web.host_id].mov = v3_normalize(gc.player_local[web.host_id].mov);
 
-                    gc.player_local[web.host_id].angle = atan2f(gc.player_local[web.host_id].mov.y, gc.player_local[web.host_id].mov.x) - 1.5708f;
+                    gc.player_local[web.host_id].angle = atan2f(gc.player_local[web.host_id].mov.y, gc.player_local[web.host_id].mov.x);
 
                     gc.player_local[web.host_id].moving = true;
                     gc.player_local[web.host_id].queued_move = false;
@@ -902,7 +1022,7 @@ void UpdateEnemy()
     float dy = gc.player_local[web.guest_id].dest.y - gc.player_local[web.guest_id].pos.y;
     float moved_dist_sq = (dx * dx) + (dy * dy);
 
-    gc.player_local[web.guest_id].angle = atan2f(dy, dx) - 1.5708f;
+    gc.player_local[web.guest_id].angle = atan2f(dy, dx);
 
     if (moved_dist_sq > 0.0001f)
     {

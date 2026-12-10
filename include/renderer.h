@@ -9,7 +9,7 @@
 #define MAX_INSTANCES       200
 #define MAX_INSTANCES_WIRE  200
 #define MAX_INSTANCES_UI    100
-#define MAX_INDIRECT_CMDS   100
+#define MAX_INDIRECT_CMDS   200
 #define MAX_TEXTURES        20
 #define MAX_BONES           256
 
@@ -366,6 +366,7 @@ struct WebContext
     uint8_t guest_id;
     bool has_match_started = false;
     float raw_ping;
+    char server_id = '3';
 
     float since_last_packet = 0.0f;
     float server_tick = 0.01666667f;

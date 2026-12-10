@@ -2,6 +2,12 @@
 #include "mateo_math.h"
 #include "renderer.h"
 
+void add_tree();
+void add_bush();
+void add_stone_wall();
+
+void print_statics();
+
 v2 WorldToScreen(v3 world_pos, mat4 view_proj);
 
 InstanceData MakeModelInstance(v3 pos, float scale, float angle, uint32_t id, uint32_t skinned, uint32_t bone_offset, v4 color);
